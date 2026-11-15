@@ -1,5 +1,13 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import { IPC, type BrowserState, type Fingerprint, type Shortcut, type Viewport } from '@shared/ipc'
+import {
+  IPC,
+  type BrowserState,
+  type Fingerprint,
+  type ServiceName,
+  type ServicesState,
+  type Shortcut,
+  type Viewport
+} from '@shared/ipc'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: IpcRendererEvent, payload: T): void => callback(payload)
@@ -28,6 +36,14 @@ const api = {
     getState: (): Promise<BrowserState> => ipcRenderer.invoke(IPC.browser.state),
     onState: (callback: (state: BrowserState) => void) => subscribe(IPC.browser.state, callback)
   },
+  services: {
+    getState: (): Promise<ServicesState> => ipcRenderer.invoke(IPC.services.state),
+    onState: (callback: (state: ServicesState) => void) => subscribe(IPC.services.state, callback),
+    restart: (name: ServiceName): Promise<void> => ipcRenderer.invoke(IPC.services.restart, name),
+    logs: (name: ServiceName): Promise<string[]> => ipcRenderer.invoke(IPC.services.logs, name)
+  },
+  pickFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC.app.pickFolder),
+  openPath: (target: string): Promise<string> => ipcRenderer.invoke(IPC.app.openPath, target),
   onShortcut: (callback: (shortcut: Shortcut) => void) => subscribe(IPC.app.shortcut, callback)
 }
 

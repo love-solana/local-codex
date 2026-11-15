@@ -146,6 +146,33 @@ export class BrowserManager {
     }))()`)
   }
 
+  has(id: string): boolean {
+    return this.tabs.has(id)
+  }
+
+  contents(id: string): WebContents | null {
+    const tab = this.tabs.get(id)
+    return tab && !tab.view.webContents.isDestroyed() ? tab.view.webContents : null
+  }
+
+  isAttached(id: string): boolean {
+    return this.attachedId === id
+  }
+
+  /** The tab an agent acts on when it does not name one: the active tab, else the newest tab with a page. */
+  automationTarget(): string | null {
+    const active = this.activeId ? this.tabs.get(this.activeId) : undefined
+    if (active?.state.url) return active.state.id
+    const withPage = [...this.tabs.values()].filter((t) => t.state.url)
+    return withPage.at(-1)?.state.id ?? active?.state.id ?? null
+  }
+
+  /** Brings a tab to the front so the user can watch the agent work in it. */
+  reveal(id: string): void {
+    if (this.activeId === id || !this.tabs.has(id)) return
+    this.activate(id)
+  }
+
   snapshot(): BrowserState {
     return {
       tabs: [...this.tabs.values()].map((t) => ({ ...t.state })),

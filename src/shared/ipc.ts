@@ -15,9 +15,35 @@ export const IPC = {
     state: 'browser:state'
   },
   app: {
-    shortcut: 'app:shortcut'
+    shortcut: 'app:shortcut',
+    pickFolder: 'app:pick-folder',
+    openPath: 'app:open-path'
+  },
+  services: {
+    state: 'services:state',
+    restart: 'services:restart',
+    logs: 'services:logs'
   }
 } as const
+
+export type ServiceName = 'backend' | 'agent' | 'worker'
+
+export interface ServiceStatus {
+  name: ServiceName
+  label: string
+  url: string
+  state: 'starting' | 'running' | 'error'
+  error?: string
+  pid?: number
+}
+
+export interface ServicesState {
+  uiToken: string
+  backendUrl: string
+  agentUrl: string
+  workerUrl: string
+  services: ServiceStatus[]
+}
 
 export interface BrowserTabState {
   id: string
@@ -55,6 +81,7 @@ export type Shortcut =
   | 'back'
   | 'forward'
   | 'devtools'
+  | 'new-chat'
 
 export interface Fingerprint {
   userAgent: string

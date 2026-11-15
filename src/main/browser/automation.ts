@@ -1,0 +1,309 @@
+import type { WebContents } from 'electron'
+import type { BrowserManager } from './browser-manager'
+import { hasTextScript, pageTextScript, prepareScript, scrollIntoViewScript, selectScript, snapshotScript } from './page-scripts'
+
+const WORLD_ID = 1999
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+type Body = Record<string, any>
+
+interface KeySpec {
+  key: string
+  code: string
+  keyCode: number
+  text?: string
+}
+
+const NAMED_KEYS: Record<string, KeySpec> = {
+  enter: { key: 'Enter', code: 'Enter', keyCode: 13, text: '\r' },
+  tab: { key: 'Tab', code: 'Tab', keyCode: 9 },
+  escape: { key: 'Escape', code: 'Escape', keyCode: 27 },
+  esc: { key: 'Escape', code: 'Escape', keyCode: 27 },
+  backspace: { key: 'Backspace', code: 'Backspace', keyCode: 8 },
+  delete: { key: 'Delete', code: 'Delete', keyCode: 46 },
+  space: { key: ' ', code: 'Space', keyCode: 32, text: ' ' },
+  arrowup: { key: 'ArrowUp', code: 'ArrowUp', keyCode: 38 },
+  arrowdown: { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40 },
+  arrowleft: { key: 'ArrowLeft', code: 'ArrowLeft', keyCode: 37 },
+  arrowright: { key: 'ArrowRight', code: 'ArrowRight', keyCode: 39 },
+  home: { key: 'Home', code: 'Home', keyCode: 36 },
+  end: { key: 'End', code: 'End', keyCode: 35 },
+  pageup: { key: 'PageUp', code: 'PageUp', keyCode: 33 },
+  pagedown: { key: 'PageDown', code: 'PageDown', keyCode: 34 }
+}
+
+const MODIFIERS: Record<string, number> = { alt: 1, control: 2, ctrl: 2, meta: 4, cmd: 4, shift: 8 }
+
+function parseChord(chord: string): { spec: KeySpec; modifiers: number } {
+  const parts = chord.split('+').map((p) => p.trim()).filter(Boolean)
+  const last = parts.pop() ?? ''
+  let modifiers = 0
+  for (const p of parts) modifiers |= MODIFIERS[p.toLowerCase()] ?? 0
+  const named = NAMED_KEYS[last.toLowerCase()] ?? (/^f([1-9]|1[0-2])$/i.test(last) ? { key: last.toUpperCase(), code: last.toUpperCase(), keyCode: 111 + Number(last.slice(1)) } : null)
+  if (named) return { spec: named, modifiers }
+  const ch = last.length === 1 ? last : last[0] ?? ''
+  const upper = ch.toUpperCase()
+  const code = /[a-z]/i.test(ch) ? `Key${upper}` : /\d/.test(ch) ? `Digit${ch}` : ''
+  return { spec: { key: ch, code, keyCode: upper.charCodeAt(0), text: modifiers & 6 ? undefined : ch }, modifiers }
+}
+
+export class BrowserAutomation {
+  private readonly attached = new WeakSet<WebContents>()
+
+  constructor(private readonly browser: BrowserManager) {}
+
+  async handle(action: string, body: Body): Promise<unknown> {
+    switch (action) {
+      case 'tabs':
+        return { tabs: this.browser.snapshot().tabs.map(({ id, url, title, loading }) => ({ id, url, title, loading })), activeId: this.browser.snapshot().activeId }
+      case 'open':
+        return this.open(body)
+      case 'history':
+        return this.history(body)
+      case 'snapshot':
+        return this.snapshot(body)
+      case 'click':
+        return this.click(body)
+      case 'type':
+        return this.type(body)
+      case 'fill':
+        return this.fill(body)
+      case 'select':
+        return this.select(body)
+      case 'press':
+        return this.press(body)
+      case 'scroll':
+        return this.scroll(body)
+      case 'wait':
+        return this.wait(body)
+      case 'text':
+        return this.text(body)
+      case 'screenshot':
+        return this.screenshot(body)
+      case 'evaluate':
+        return this.evaluate(body)
+      default:
+        throw new Error(`Unknown browser action: ${action}`)
+    }
+  }
+
+  // ---------- tab resolution ----------
+
+  private target(tabId?: string): { id: string; wc: WebContents } {
+    const id = tabId && this.browser.has(tabId) ? tabId : this.browser.automationTarget()
+    if (!id) throw new Error('No browser tab is open. Use browser_open first.')
+    this.browser.reveal(id)
+    return { id, wc: this.browser.contents(id)! }
+  }
+
+  private page(wc: WebContents) {
+    return { url: wc.getURL(), title: wc.getTitle() }
+  }
+
+  private async settle(wc: WebContents, before?: string): Promise<{ url: string; title: string; navigated: boolean }> {
+    await sleep(250)
+    const deadline = Date.now() + 15_000
+    while (wc.isLoading() && Date.now() < deadline) await sleep(150)
+    if (wc.isLoading()) await sleep(100)
+    return { ...this.page(wc), navigated: before !== undefined && before !== wc.getURL() }
+  }
+
+  private async run<T>(wc: WebContents, code: string): Promise<T> {
+    const wrapped = `(() => { try { return ${code} } catch (e) { return { __error: (e && e.message) || String(e) } } })()`
+    const result = await wc.executeJavaScriptInIsolatedWorld(WORLD_ID, [{ code: wrapped }])
+    if (result && typeof result === 'object' && '__error' in result) throw new Error(String(result.__error))
+    return result as T
+  }
+
+  private async cdp<T = any>(wc: WebContents, method: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (!this.attached.has(wc) || !wc.debugger.isAttached()) {
+      try {
+        wc.debugger.attach('1.3')
+      } catch (err) {
+        if (!wc.debugger.isAttached()) throw new Error(`Cannot control this tab: ${(err as Error).message}`)
+      }
+      this.attached.add(wc)
+      wc.debugger.once('detach', () => this.attached.delete(wc))
+    }
+    return wc.debugger.sendCommand(method, params) as Promise<T>
+  }
+
+  // ---------- actions ----------
+
+  private async open(body: Body) {
+    const url = String(body.url ?? '').trim()
+    if (!url) throw new Error('url is required')
+    let id: string | null = body.tabId && this.browser.has(body.tabId) ? body.tabId : null
+    if (!id && !body.newTab) id = this.browser.automationTarget()
+    if (id) this.browser.navigate(id, url)
+    else id = this.browser.create(url)
+    const wc = this.browser.contents(id)!
+    this.browser.reveal(id)
+    await sleep(100)
+    return { tabId: id, ...(await this.settle(wc)) }
+  }
+
+  private async history(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    const before = wc.getURL()
+    if (body.action === 'back') this.browser.back(id)
+    else if (body.action === 'forward') this.browser.forward(id)
+    else this.browser.reload(id)
+    return { tabId: id, ...(await this.settle(wc, before)) }
+  }
+
+  private async snapshot(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    await this.settle(wc)
+    const snap = await this.run<{ title: string; url: string; lines: string[]; truncated: boolean; scroll: { y: number; height: number; viewport: number } }>(
+      wc,
+      snapshotScript(body.maxItems ?? 400)
+    )
+    const header = [
+      `Tab ${id}: ${snap.title || '(untitled)'}`,
+      `URL: ${snap.url}`,
+      `Scroll: ${snap.scroll.y}/${Math.max(0, snap.scroll.height - snap.scroll.viewport)}px`
+    ]
+    const footer = snap.truncated ? ['…(truncated; scroll or use browser_read_text for more)'] : []
+    return { text: [...header, '', ...snap.lines, ...footer].join('\n') }
+  }
+
+  private async mouseClick(wc: WebContents, x: number, y: number, clickCount = 1) {
+    const zoom = wc.getZoomFactor()
+    const px = x * zoom
+    const py = y * zoom
+    await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py })
+    for (let i = 1; i <= clickCount; i++) {
+      await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', buttons: 1, clickCount: i })
+      await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: px, y: py, button: 'left', buttons: 0, clickCount: i })
+    }
+  }
+
+  private async click(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    const before = wc.getURL()
+    const info = await this.run<{ x: number; y: number }>(wc, prepareScript(String(body.ref), 'click'))
+    await this.mouseClick(wc, info.x, info.y, body.double ? 2 : 1)
+    return { tabId: id, clicked: body.ref, ...(await this.settle(wc, before)) }
+  }
+
+  private async key(wc: WebContents, chord: string) {
+    const { spec, modifiers } = parseChord(chord)
+    const base = { modifiers, key: spec.key, code: spec.code, windowsVirtualKeyCode: spec.keyCode, nativeVirtualKeyCode: spec.keyCode }
+    await this.cdp(wc, 'Input.dispatchKeyEvent', { type: spec.text ? 'keyDown' : 'rawKeyDown', ...base, text: spec.text, unmodifiedText: spec.text })
+    await this.cdp(wc, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base })
+  }
+
+  private async typeInto(wc: WebContents, ref: string, text: string) {
+    const info = await this.run<{ x: number; y: number; editable: boolean }>(wc, prepareScript(ref, 'click'))
+    if (!info.editable) throw new Error(`Element ${ref} is not a text field.`)
+    await this.mouseClick(wc, info.x, info.y)
+    await this.run(wc, prepareScript(ref, 'focus'))
+    if (text) await this.cdp(wc, 'Input.insertText', { text })
+    else await this.key(wc, 'Delete')
+  }
+
+  private async type(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    const before = wc.getURL()
+    await this.typeInto(wc, String(body.ref), String(body.text ?? ''))
+    if (body.submit) await this.key(wc, 'Enter')
+    return { tabId: id, typed: body.ref, ...(await this.settle(wc, before)) }
+  }
+
+  private async fill(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    const results: string[] = []
+    for (const field of (body.fields ?? []) as { ref: string; value: string }[]) {
+      const info = await this.run<{ tag: string; type: string; checked: boolean; x: number; y: number }>(wc, prepareScript(field.ref, 'click'))
+      if (info.tag === 'SELECT') {
+        await this.run(wc, selectScript(field.ref, [field.value]))
+      } else if (info.type === 'checkbox' || info.type === 'radio') {
+        const want = /^(true|on|yes|1|checked)$/i.test(field.value)
+        if (want !== info.checked) await this.mouseClick(wc, info.x, info.y)
+      } else {
+        await this.typeInto(wc, field.ref, field.value)
+      }
+      results.push(field.ref)
+    }
+    return { tabId: id, filled: results, ...(await this.settle(wc)) }
+  }
+
+  private async select(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    const result = await this.run<{ selected: string[] }>(wc, selectScript(String(body.ref), body.values ?? []))
+    return { tabId: id, ...result, ...(await this.settle(wc)) }
+  }
+
+  private async press(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    const before = wc.getURL()
+    await this.key(wc, String(body.key))
+    return { tabId: id, pressed: body.key, ...(await this.settle(wc, before)) }
+  }
+
+  private async scroll(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    if (body.ref) {
+      await this.run(wc, scrollIntoViewScript(String(body.ref)))
+    } else {
+      const [width, height] = await this.run<[number, number]>(wc, '[innerWidth, innerHeight]')
+      const screens = Number(body.amount ?? 1)
+      const deltaY = (body.direction === 'up' ? -1 : 1) * Math.round(screens * height * 0.85)
+      const zoom = wc.getZoomFactor()
+      await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round((width / 2) * zoom), y: Math.round((height / 2) * zoom), deltaX: 0, deltaY })
+    }
+    await sleep(300)
+    const y = await this.run<number>(wc, 'Math.round(scrollY)')
+    return { tabId: id, scrollY: y }
+  }
+
+  private async wait(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    if (body.text) {
+      const deadline = Date.now() + Math.min(Number(body.ms ?? 15_000), 30_000)
+      while (Date.now() < deadline) {
+        if (await this.run<boolean>(wc, hasTextScript(String(body.text))).catch(() => false)) return { tabId: id, found: true, ...this.page(wc) }
+        await sleep(300)
+      }
+      return { tabId: id, found: false, ...this.page(wc) }
+    }
+    await sleep(Math.min(Number(body.ms ?? 1000), 30_000))
+    return { tabId: id, ...this.page(wc) }
+  }
+
+  private async text(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    await this.settle(wc)
+    const page = await this.run<{ title: string; url: string; text: string; length: number }>(wc, pageTextScript(body.maxChars ?? 20_000))
+    const more = page.length > page.text.length ? `\n…(${page.length - page.text.length} more chars)` : ''
+    return { text: `Tab ${id}: ${page.title}\nURL: ${page.url}\n\n${page.text}${more}` }
+  }
+
+  private async screenshot(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    await this.settle(wc)
+    let data: string
+    if (this.browser.isAttached(id)) {
+      let image = await wc.capturePage()
+      if (image.getSize().width > 1280) image = image.resize({ width: 1280 })
+      data = image.toJPEG(70).toString('base64')
+    } else {
+      const shot = await this.cdp<{ data: string }>(wc, 'Page.captureScreenshot', { format: 'jpeg', quality: 70 })
+      data = shot.data
+    }
+    return { tabId: id, url: wc.getURL(), mediaType: 'image/jpeg', data }
+  }
+
+  private async evaluate(body: Body) {
+    const { id, wc } = this.target(body.tabId)
+    const res = await this.cdp<{ result: { value?: unknown; description?: string }; exceptionDetails?: { text: string; exception?: { description?: string } } }>(wc, 'Runtime.evaluate', {
+      expression: String(body.expression),
+      returnByValue: true,
+      awaitPromise: true,
+      userGesture: true
+    })
+    if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text)
+    return { tabId: id, value: res.result.value ?? res.result.description ?? null }
+  }
+}

@@ -3,8 +3,10 @@ import { ActivityRail } from '@/components/layout/activity-rail'
 import { SplitPane } from '@/components/layout/split-pane'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { ChatPanel } from '@/features/chat/chat-panel'
+import { SettingsDialog } from '@/features/settings/settings-dialog'
 import { activeBrowserTab, useWorkspace } from '@/features/workspace/store'
 import { WorkspacePanel } from '@/features/workspace/workspace-panel'
+import { startServicesSync } from '@/lib/services'
 
 let booted = false
 
@@ -12,6 +14,7 @@ function useDesktopBindings(): void {
   useEffect(() => {
     const { browser, onShortcut } = window.desktop
     const store = useWorkspace.getState
+    startServicesSync()
 
     const offState = browser.onState((state) => store().applyBrowserState(state))
     browser.getState().then((state) => {
@@ -57,6 +60,7 @@ export function App() {
         <ActivityRail />
         <SplitPane storageKey="layout:split" defaultRatio={0.46} left={<ChatPanel />} right={<WorkspacePanel />} />
       </div>
+      <SettingsDialog />
     </TooltipProvider>
   )
 }

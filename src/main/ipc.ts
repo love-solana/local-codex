@@ -1,6 +1,9 @@
-import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
-import { IPC, type Viewport } from '@shared/ipc'
+import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { IPC, type ServiceName, type Viewport } from '@shared/ipc'
 import type { BrowserManager } from './browser/browser-manager'
+import type { ServiceSupervisor } from './services'
+
+const SERVICE_NAMES: ServiceName[] = ['backend', 'agent', 'worker']
 
 function isString(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0
@@ -14,7 +17,11 @@ function isViewport(value: unknown): value is Viewport {
   return ['x', 'y', 'width', 'height'].every((k) => Number.isFinite((rect as never)[k]))
 }
 
-export function registerIpc(win: BrowserWindow, browser: BrowserManager): void {
+function isServiceName(value: unknown): value is ServiceName {
+  return SERVICE_NAMES.includes(value as ServiceName)
+}
+
+export function registerIpc(win: BrowserWindow, browser: BrowserManager, services: ServiceSupervisor): void {
   const handle = (channel: string, fn: (...args: unknown[]) => unknown): void => {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (event.sender !== win.webContents) throw new Error('Unauthorized IPC sender')
@@ -43,8 +50,22 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager): void {
     if (isViewport(viewport)) browser.setViewport(viewport)
   })
   handle(IPC.browser.state, () => browser.snapshot())
+
+  handle(IPC.app.pickFolder, async () => {
+    const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a project folder' })
+    return result.canceled ? null : (result.filePaths[0] ?? null)
+  })
+  handle(IPC.app.openPath, (target) => (isString(target) ? shell.openPath(target) : undefined))
+
+  handle(IPC.services.state, () => services.state())
+  handle(IPC.services.restart, (name) => {
+    if (isServiceName(name)) services.restart(name)
+  })
+  handle(IPC.services.logs, (name) => (isServiceName(name) ? services.logs(name) : []))
 }
 
 export function unregisterIpc(): void {
-  for (const channel of Object.values(IPC.browser)) ipcMain.removeHandler(channel)
+  for (const group of [IPC.browser, IPC.services, { a: IPC.app.pickFolder, b: IPC.app.openPath }]) {
+    for (const channel of Object.values(group)) ipcMain.removeHandler(channel)
+  }
 }

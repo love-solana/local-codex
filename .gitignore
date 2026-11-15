@@ -2,3 +2,9 @@ node_modules/
 out/
 dist/
 *.log
+backend/target/
+worker/.venv/
+worker/__pycache__/
+agent/.output/
+agent/.nitro/
+.workflow-data/

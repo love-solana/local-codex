@@ -1,34 +1,40 @@
-import { useState, type ComponentType } from 'react'
-import { Bot, FolderGit2, GitBranch, History, House, LayoutGrid, Settings } from 'lucide-react'
+import type { ComponentType } from 'react'
+import { Clock, FolderGit2, History, House, Plug, Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
+import { useChatData, useChatPrefs } from '@/features/chat/chat-store'
 import { cn } from '@/lib/utils'
 
-const ITEMS: { id: string; label: string; icon: ComponentType }[] = [
-  { id: 'home', label: 'Home', icon: House },
-  { id: 'agents', label: 'Agents', icon: Bot },
-  { id: 'history', label: 'History', icon: History },
-  { id: 'projects', label: 'Projects', icon: FolderGit2 },
-  { id: 'apps', label: 'Apps', icon: LayoutGrid },
-  { id: 'git', label: 'Source control', icon: GitBranch }
-]
+interface RailItem {
+  id: string
+  label: string
+  icon: ComponentType
+  run(): void
+  active?: boolean
+}
 
 export function ActivityRail() {
-  const [active, setActive] = useState('home')
+  const sidebarOpen = useChatPrefs((s) => s.sidebarOpen)
+  const toggleSidebar = useChatPrefs((s) => s.toggleSidebar)
+  const openSettings = useChatData((s) => s.openSettings)
+  const settingsOpen = useChatData((s) => s.settingsOpen)
+  const section = useChatData((s) => s.settingsSection)
+
+  const items: RailItem[] = [
+    { id: 'home', label: 'Home', icon: House, run: () => toggleSidebar(true), active: !settingsOpen },
+    { id: 'history', label: sidebarOpen ? 'Hide chats' : 'Show chats', icon: History, run: () => toggleSidebar(), active: sidebarOpen && !settingsOpen },
+    { id: 'projects', label: 'Projects', icon: FolderGit2, run: () => toggleSidebar(true) },
+    { id: 'automations', label: 'Automations', icon: Clock, run: () => openSettings('automations'), active: settingsOpen && section === 'automations' },
+    { id: 'mcp', label: 'MCP servers', icon: Plug, run: () => openSettings('mcp'), active: settingsOpen && section === 'mcp' }
+  ]
 
   return (
     <nav className="flex h-full w-12 shrink-0 flex-col items-center border-r bg-background">
       <div className="drag h-10 w-full shrink-0" />
       <div className="flex flex-col items-center gap-1">
-        {ITEMS.map(({ id, label, icon: Icon }) => (
+        {items.map(({ id, label, icon: Icon, run, active }) => (
           <Hint key={id} label={label} side="right">
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={label}
-              onClick={() => setActive(id)}
-              className={cn('relative', active === id && 'bg-accent text-foreground')}
-            >
+            <Button variant="ghost" size="icon" aria-label={label} onClick={run} className={cn('relative', active && id !== 'home' && 'bg-accent text-foreground')}>
               <Icon />
             </Button>
           </Hint>
@@ -36,7 +42,13 @@ export function ActivityRail() {
       </div>
       <div className="mt-auto flex flex-col items-center gap-1 pb-3">
         <Hint label="Settings" side="right">
-          <Button variant="ghost" size="icon" aria-label="Settings">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Settings"
+            onClick={() => openSettings('providers')}
+            className={cn(settingsOpen && !['automations', 'mcp'].includes(section) && 'bg-accent text-foreground')}
+          >
             <Settings />
           </Button>
         </Hint>

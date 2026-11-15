@@ -1,4 +1,4 @@
-import type { BrowserState, Fingerprint, Shortcut, Viewport } from '../shared/ipc'
+import type { BrowserState, Fingerprint, ServiceName, ServicesState, Shortcut, Viewport } from '../shared/ipc'
 
 export interface DesktopApi {
   platform: string
@@ -18,6 +18,14 @@ export interface DesktopApi {
     getState(): Promise<BrowserState>
     onState(callback: (state: BrowserState) => void): () => void
   }
+  services: {
+    getState(): Promise<ServicesState>
+    onState(callback: (state: ServicesState) => void): () => void
+    restart(name: ServiceName): Promise<void>
+    logs(name: ServiceName): Promise<string[]>
+  }
+  pickFolder(): Promise<string | null>
+  openPath(target: string): Promise<string>
   onShortcut(callback: (shortcut: Shortcut) => void): () => void
 }
 

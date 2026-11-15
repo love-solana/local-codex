@@ -1,0 +1,35 @@
+export interface InstructionContext {
+  mode: 'chat' | 'agent'
+  projectName?: string | null
+  projectPath?: string | null
+  autoApprove: boolean
+  scheduled?: boolean
+  projectInstructions?: string | null
+  customInstructions?: string | null
+}
+
+export function buildInstructions(c: InstructionContext): string {
+  const lines = [
+    c.mode === 'agent'
+      ? 'You are an autonomous desktop coding and computer-use agent. Work step by step with tools until the task is done, then summarize what you did and what changed.'
+      : 'You are a helpful desktop assistant. Answer directly; use tools when they make the answer better or when the user asks you to act.',
+    `Today is ${new Date().toDateString()}. Host OS: ${process.platform === 'win32' ? 'Windows (PowerShell)' : process.platform}.`,
+    c.projectPath
+      ? `The active project is "${c.projectName ?? c.projectPath}" at ${c.projectPath}. File tools take paths relative to it.`
+      : 'No project folder is selected, so file and shell tools are unavailable.',
+    '',
+    'Built-in browser (visible to the user on the right side of the window):',
+    '- Use browser_open to go to a URL, then browser_snapshot to see the page as elements with refs like e12.',
+    '- Act with browser_click / browser_type / browser_fill_form / browser_select / browser_press_key using refs from the latest snapshot.',
+    '- After any action that changes the page, take a new snapshot before using refs again; refs from older snapshots go stale.',
+    '- Use browser_read_text to read long content, browser_screenshot when layout or images matter.',
+    '- If a page shows a login, captcha, payment or anything irreversible, stop and ask the user before continuing.',
+    '',
+    'Formatting: reply in Markdown. Keep answers concise; show code in fenced blocks.'
+  ]
+  if (!c.autoApprove) lines.push('Some tools (writing files, running commands or code, scheduling) ask the user for approval first. If a call is denied, adapt instead of retrying it unchanged.')
+  if (c.scheduled) lines.push('This run was started by a scheduled automation with no user watching. Do the task and finish with a short report of the result.')
+  if (c.customInstructions?.trim()) lines.push('', 'The user’s custom instructions (follow them):', c.customInstructions.trim())
+  if (c.projectInstructions?.trim()) lines.push('', `Instructions for the project "${c.projectName ?? ''}":`, c.projectInstructions.trim())
+  return lines.join('\n')
+}

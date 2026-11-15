@@ -6,6 +6,7 @@ function match(input: Input): Shortcut | null {
   const key = input.key.toLowerCase()
   if (ctrl && !input.shift && key === 'l') return 'focus-address'
   if (ctrl && !input.shift && key === 't') return 'new-tab'
+  if (ctrl && !input.shift && key === 'n') return 'new-chat'
   if (ctrl && !input.shift && key === 'w') return 'close-tab'
   if ((ctrl && !input.shift && key === 'r') || key === 'f5') return 'reload'
   if (input.alt && key === 'arrowleft') return 'back'

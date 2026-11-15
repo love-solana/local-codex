@@ -1,0 +1,300 @@
+import { createModelCallToUIChunkTransform } from '@ai-sdk/workflow'
+import {
+  convertToModelMessages,
+  createAgentUIStreamResponse,
+  createUIMessageStreamResponse,
+  generateText,
+  readUIMessageStream,
+  validateUIMessages,
+  type UIMessage
+} from 'ai'
+import { Hono } from 'hono'
+import { cors } from 'hono/cors'
+import { getRun, start } from 'workflow/api'
+import { agentWorkflow } from '../workflows/agent'
+import { env } from './env'
+import { backend, BackendError, getProject, getProvider, getSettings, listProviders, type ProviderKind } from './lib/backend'
+import { createChatAgent, desktopTools } from './lib/chat-agent'
+import { buildInstructions } from './lib/instructions'
+import { mcpStatus } from './lib/mcp'
+import { registerModelResolver } from './lib/model-resolver'
+import { createLanguageModel, listModels, resolveModel, type ModelInfo } from './lib/providers'
+import type { ToolContext } from './lib/tool-defs'
+
+registerModelResolver()
+
+/** Row shape assistant-ui's AI SDK history adapter reads back (`format` "ai-sdk/v6"). */
+const MESSAGE_FORMAT = 'ai-sdk/v6'
+
+type Variables = { role: 'ui' | 'internal' }
+const app = new Hono<{ Variables: Variables }>()
+
+app.use(
+  '*',
+  cors({
+    origin: (origin) => origin || '*',
+    allowHeaders: ['Authorization', 'Content-Type'],
+    allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    exposeHeaders: ['x-workflow-run-id']
+  })
+)
+
+app.onError((err, c) => {
+  const status = err instanceof BackendError ? err.status : 500
+  console.error('[agent]', err)
+  return c.json({ error: err.message }, status as 500)
+})
+
+app.get('/health', (c) => c.json({ ok: true, service: 'ebb-agent' }))
+
+app.use('/api/*', async (c, next) => {
+  const token = c.req.header('authorization')?.replace(/^Bearer /, '') ?? ''
+  if (env.internalToken && token === env.internalToken) c.set('role', 'internal')
+  else if (env.uiToken && token === env.uiToken) c.set('role', 'ui')
+  else return c.json({ error: 'Missing or invalid token' }, 401)
+  await next()
+})
+
+// ---------- models ----------
+
+const modelCache = new Map<string, { at: number; models: ModelInfo[] }>()
+
+async function cachedModels(providerId: string, refresh = false): Promise<ModelInfo[]> {
+  const hit = modelCache.get(providerId)
+  if (!refresh && hit && Date.now() - hit.at < 5 * 60_000) return hit.models
+  const models = await listModels(await getProvider(providerId))
+  modelCache.set(providerId, { at: Date.now(), models })
+  return models
+}
+
+app.get('/api/providers/:id/models', async (c) => {
+  const models = await cachedModels(c.req.param('id'), c.req.query('refresh') === '1')
+  return c.json(models)
+})
+
+app.post('/api/providers/test', async (c) => {
+  const body = await c.req.json<{ providerId?: string; kind: ProviderKind; base_url?: string; api_key?: string }>()
+  let apiKey = body.api_key
+  if (!apiKey && body.providerId) apiKey = (await getProvider(body.providerId)).api_key
+  try {
+    const models = await listModels({ kind: body.kind, base_url: body.base_url ?? '', api_key: apiKey })
+    return c.json({ ok: true, models })
+  } catch (err) {
+    return c.json({ ok: false, error: (err as Error).message, models: [] })
+  }
+})
+
+/** Enabled providers with the models the user picked (or every model when none are picked). */
+app.get('/api/models', async (c) => {
+  const providers = (await listProviders()).filter((p) => p.enabled)
+  const groups = await Promise.all(
+    providers.map(async (p) => {
+      let models: ModelInfo[]
+      let error: string | undefined
+      try {
+        const live = await cachedModels(p.id)
+        models = p.models ? p.models.map((id) => live.find((m) => m.id === id) ?? { id, name: id }) : live
+      } catch (err) {
+        error = (err as Error).message
+        models = (p.models ?? []).map((id) => ({ id, name: id }))
+      }
+      return { providerId: p.id, providerName: p.name, kind: p.kind, models, error }
+    })
+  )
+  return c.json(groups)
+})
+
+// ---------- chat ----------
+
+interface ChatBody {
+  id?: string
+  messages: UIMessage[]
+  threadId?: string
+  mode?: 'chat' | 'agent'
+  providerId?: string
+  modelId?: string
+  projectId?: string | null
+  autoApprove?: boolean
+}
+
+async function chatContext(body: ChatBody) {
+  const [selection, project, settings] = await Promise.all([
+    resolveModel(body.providerId, body.modelId),
+    body.projectId ? getProject(body.projectId).catch(() => null) : null,
+    getSettings().catch(() => ({}) as Record<string, unknown>)
+  ])
+  const ctx: ToolContext = {
+    projectId: project?.id ?? null,
+    projectPath: project?.path ?? null,
+    threadId: body.threadId ?? body.id ?? null,
+    providerId: selection.provider.id,
+    modelId: selection.modelId
+  }
+  const instructions = (mode: 'chat' | 'agent', autoApprove: boolean, scheduled = false) =>
+    buildInstructions({
+      mode,
+      autoApprove,
+      scheduled,
+      projectName: project?.name,
+      projectPath: project?.path,
+      projectInstructions: project?.instructions,
+      customInstructions: typeof settings.custom_instructions === 'string' ? settings.custom_instructions : null
+    })
+  return { selection, project, ctx, instructions }
+}
+
+function withCancel(stream: ReadableStream<Uint8Array>, onCancel: () => void): ReadableStream<Uint8Array> {
+  const reader = stream.getReader()
+  return new ReadableStream({
+    async pull(controller) {
+      const { done, value } = await reader.read()
+      if (done) controller.close()
+      else controller.enqueue(value)
+    },
+    cancel(reason) {
+      onCancel()
+      return reader.cancel(reason)
+    }
+  })
+}
+
+app.post('/api/chat', async (c) => {
+  const body = await c.req.json<ChatBody>()
+  const messages = await validateUIMessages({ messages: body.messages })
+  const { selection, ctx, instructions } = await chatContext(body)
+  const autoApprove = Boolean(body.autoApprove)
+  const metadata = { modelId: selection.modelId, providerName: selection.provider.name, mode: body.mode ?? 'chat' }
+
+  if (body.mode === 'agent') {
+    const modelMessages = await convertToModelMessages(messages, { tools: desktopTools('agent', ctx) })
+    const run = await start(agentWorkflow, [
+      {
+        messages: modelMessages,
+        providerId: selection.provider.id,
+        providerKind: selection.provider.kind,
+        modelId: selection.modelId,
+        instructions: instructions('agent', autoApprove),
+        ctx,
+        autoApprove
+      }
+    ])
+    const response = createUIMessageStreamResponse({
+      stream: run.readable.pipeThrough(createModelCallToUIChunkTransform()),
+      headers: { 'x-workflow-run-id': run.runId }
+    })
+    return new Response(
+      withCancel(response.body!, () => void run.cancel().catch(() => {})),
+      { status: response.status, headers: response.headers }
+    )
+  }
+
+  const agent = await createChatAgent({ selection, ctx, instructions: instructions('chat', autoApprove), autoApprove })
+  return createAgentUIStreamResponse({
+    agent,
+    uiMessages: messages,
+    abortSignal: c.req.raw.signal,
+    messageMetadata: ({ part }) => {
+      if (part.type === 'start') return metadata
+      if (part.type === 'finish') return { ...metadata, usage: part.totalUsage }
+      return undefined
+    }
+  })
+})
+
+/** Reconnect to a durable agent run's stream (resumable streaming). */
+app.get('/api/chat/:runId/stream', async (c) => {
+  const runId = c.req.param('runId')
+  const startIndex = Number(c.req.query('startIndex') ?? '0')
+  const run = getRun(runId)
+  return createUIMessageStreamResponse({
+    stream: run
+      .getReadable({ startIndex: 0 })
+      .pipeThrough(createModelCallToUIChunkTransform({ uiStartIndex: Number.isSafeInteger(startIndex) && startIndex > 0 ? startIndex : 0 })),
+    headers: { 'x-workflow-run-id': runId }
+  })
+})
+
+app.post('/api/runs/:runId/cancel', async (c) => {
+  await getRun(c.req.param('runId')).cancel()
+  return c.json({ ok: true })
+})
+
+// ---------- titles ----------
+
+app.post('/api/threads/:id/title', async (c) => {
+  const id = c.req.param('id')
+  const { messages = [], providerId, modelId } = await c.req.json<{ messages?: UIMessage[]; providerId?: string; modelId?: string }>()
+  const firstText = messages
+    .flatMap((m) => m.parts)
+    .map((p) => (p.type === 'text' ? p.text : ''))
+    .join(' ')
+    .trim()
+    .slice(0, 2000)
+  let title = firstText.slice(0, 48) || 'New chat'
+  try {
+    const selection = await resolveModel(providerId, modelId)
+    const { text } = await generateText({
+      model: createLanguageModel(selection.provider, selection.modelId),
+      prompt: `Write a short title (3-6 words, no quotes, no trailing punctuation) for a conversation that starts with:\n\n${firstText}`,
+      maxOutputTokens: 30
+    })
+    const cleaned = text.replace(/["'`*#]/g, '').split('\n')[0].trim()
+    if (cleaned) title = cleaned.slice(0, 80)
+  } catch {}
+  await backend(`/threads/${id}`, { method: 'PATCH', body: { title } }).catch(() => {})
+  return c.json({ title })
+})
+
+// ---------- scheduled jobs ----------
+
+app.post('/api/jobs/run', async (c) => {
+  if (c.get('role') !== 'internal') return c.json({ error: 'Internal token required' }, 403)
+  const body = await c.req.json<{ name: string; prompt: string; providerId?: string; modelId?: string; projectId?: string | null }>()
+  const { selection, project, ctx, instructions } = await chatContext({ messages: [], providerId: body.providerId, modelId: body.modelId, projectId: body.projectId })
+
+  const thread = await backend<{ id: string }>('/threads', {
+    method: 'POST',
+    body: { project_id: project?.id ?? null, title: `⏱ ${body.name}`, mode: 'agent' }
+  })
+  const userMessage: UIMessage = { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: body.prompt }] }
+  await backend(`/threads/${thread.id}/messages`, {
+    method: 'POST',
+    body: { id: userMessage.id, parent_id: null, format: MESSAGE_FORMAT, content: { role: 'user', parts: userMessage.parts } }
+  })
+
+  const run = await start(agentWorkflow, [
+    {
+      messages: [{ role: 'user', content: body.prompt }],
+      providerId: selection.provider.id,
+      providerKind: selection.provider.kind,
+      modelId: selection.modelId,
+      instructions: instructions('agent', true, true),
+      ctx: { ...ctx, threadId: thread.id },
+      autoApprove: true
+    }
+  ])
+
+  let assistant: UIMessage | undefined
+  for await (const message of readUIMessageStream({ stream: run.readable.pipeThrough(createModelCallToUIChunkTransform()) })) {
+    assistant = message
+  }
+  const result = await run.returnValue
+  if (assistant) {
+    await backend(`/threads/${thread.id}/messages`, {
+      method: 'POST',
+      body: {
+        id: assistant.id || crypto.randomUUID(),
+        parent_id: userMessage.id,
+        format: MESSAGE_FORMAT,
+        content: { role: 'assistant', parts: assistant.parts, metadata: { modelId: selection.modelId, providerName: selection.provider.name, mode: 'agent' } }
+      }
+    })
+  }
+  return c.json({ text: result.text, threadId: thread.id, runId: run.runId })
+})
+
+// ---------- MCP ----------
+
+app.get('/api/mcp/status', async (c) => c.json(await mcpStatus()))
+
+export default app

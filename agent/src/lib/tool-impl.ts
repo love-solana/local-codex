@@ -1,0 +1,249 @@
+import { spawn } from 'node:child_process'
+import { promises as fs } from 'node:fs'
+import path from 'node:path'
+import { env } from '../env'
+import { backend } from './backend'
+import type { ToolContext, ToolName } from './tool-defs'
+
+const MAX_TEXT = 60_000
+const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', 'target', '.next', '.output', '.venv', '__pycache__', '.workflow-data', '.nitro'])
+
+export interface ImageResult {
+  kind: 'image'
+  mediaType: string
+  data: string
+  description: string
+}
+
+function clip(text: string, max = MAX_TEXT): string {
+  return text.length <= max ? text : `${text.slice(0, max)}\n…(truncated ${text.length - max} chars)`
+}
+
+async function bridge(action: string, body: Record<string, unknown>): Promise<any> {
+  if (!env.bridgeUrl) throw new Error('The desktop browser is not available (bridge not configured).')
+  const res = await fetch(`${env.bridgeUrl}/browser/${action}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${env.internalToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data?.error ?? `Browser action ${action} failed (${res.status})`)
+  return data
+}
+
+function projectRoot(ctx: ToolContext): string {
+  if (!ctx.projectPath) throw new Error('No project folder is selected for this chat.')
+  return path.resolve(ctx.projectPath)
+}
+
+function resolveInProject(ctx: ToolContext, rel = '.'): string {
+  const root = projectRoot(ctx)
+  const full = path.resolve(root, rel)
+  const relative = path.relative(root, full)
+  if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error(`Path is outside the project: ${rel}`)
+  return full
+}
+
+function toRel(ctx: ToolContext, full: string): string {
+  return path.relative(projectRoot(ctx), full).split(path.sep).join('/') || '.'
+}
+
+async function listFiles(ctx: ToolContext, rel: string | undefined, depth: number): Promise<string> {
+  const start = resolveInProject(ctx, rel)
+  const lines: string[] = []
+  const walk = async (dir: string, level: number): Promise<void> => {
+    if (lines.length > 2000) return
+    const entries = await fs.readdir(dir, { withFileTypes: true })
+    entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
+    for (const e of entries) {
+      if (e.isDirectory() && IGNORED_DIRS.has(e.name)) continue
+      const full = path.join(dir, e.name)
+      lines.push(`${'  '.repeat(level)}${e.name}${e.isDirectory() ? '/' : ''}`)
+      if (e.isDirectory() && level + 1 < depth) await walk(full, level + 1)
+    }
+  }
+  await walk(start, 0)
+  return `${toRel(ctx, start)}/\n${lines.join('\n')}${lines.length > 2000 ? '\n…(truncated)' : ''}`
+}
+
+async function* walkFiles(dir: string): AsyncGenerator<string> {
+  const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => [])
+  for (const e of entries) {
+    const full = path.join(dir, e.name)
+    if (e.isDirectory()) {
+      if (!IGNORED_DIRS.has(e.name)) yield* walkFiles(full)
+    } else if (e.isFile()) yield full
+  }
+}
+
+function globToRegExp(glob: string): RegExp {
+  const escaped = glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\?/g, '.')
+  return new RegExp(`(^|/)${escaped.replace(/\u0000/g, '.*')}$`, 'i')
+}
+
+async function searchFiles(ctx: ToolContext, pattern: string, glob: string | undefined, max: number): Promise<string> {
+  const re = new RegExp(pattern, 'i')
+  const globRe = glob ? globToRegExp(glob) : null
+  const root = projectRoot(ctx)
+  const hits: string[] = []
+  let scanned = 0
+  for await (const file of walkFiles(root)) {
+    const rel = toRel(ctx, file)
+    if (globRe && !globRe.test(rel)) continue
+    if (++scanned > 20_000) break
+    const stat = await fs.stat(file).catch(() => null)
+    if (!stat || stat.size > 1_000_000) continue
+    const text = await fs.readFile(file, 'utf8').catch(() => '')
+    if (text.includes('\u0000')) continue
+    const lines = text.split(/\r?\n/)
+    for (let i = 0; i < lines.length; i++) {
+      if (re.test(lines[i])) {
+        hits.push(`${rel}:${i + 1}: ${lines[i].trim().slice(0, 300)}`)
+        if (hits.length >= max) return `${hits.join('\n')}\n…(more results omitted)`
+      }
+    }
+  }
+  return hits.length ? hits.join('\n') : 'No matches.'
+}
+
+function htmlToText(html: string): string {
+  return html
+    .replace(/<(script|style|noscript|svg|template)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<br\s*\/?>|<\/(p|div|li|h[1-6]|tr|section|article|header|footer)>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n\n')
+    .trim()
+}
+
+function runShell(command: string, cwd: string, timeoutSecs: number): Promise<string> {
+  return new Promise((resolve) => {
+    const isWin = process.platform === 'win32'
+    const child = isWin
+      ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { cwd, windowsHide: true })
+      : spawn('sh', ['-c', command], { cwd })
+    let out = ''
+    const append = (chunk: Buffer): void => {
+      if (out.length < MAX_TEXT * 2) out += chunk.toString('utf8')
+    }
+    child.stdout.on('data', append)
+    child.stderr.on('data', append)
+    const timer = setTimeout(() => {
+      if (isWin && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
+      else child.kill('SIGKILL')
+      out += `\n[timed out after ${timeoutSecs}s]`
+    }, timeoutSecs * 1000)
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve(clip(`${out}\n[exit code ${code}]`.trim()))
+    })
+    child.on('error', (err) => {
+      clearTimeout(timer)
+      resolve(`Failed to start: ${err.message}`)
+    })
+  })
+}
+
+export async function runTool(name: ToolName, input: any, ctx: ToolContext): Promise<unknown> {
+  switch (name) {
+    case 'browser_tabs':
+      return bridge('tabs', {})
+    case 'browser_open':
+      return bridge('open', input)
+    case 'browser_history':
+      return bridge('history', input)
+    case 'browser_snapshot':
+      return (await bridge('snapshot', input)).text
+    case 'browser_click':
+      return bridge('click', input)
+    case 'browser_type':
+      return bridge('type', input)
+    case 'browser_fill_form':
+      return bridge('fill', input)
+    case 'browser_select':
+      return bridge('select', input)
+    case 'browser_press_key':
+      return bridge('press', input)
+    case 'browser_scroll':
+      return bridge('scroll', input)
+    case 'browser_wait':
+      return bridge('wait', input)
+    case 'browser_read_text':
+      return (await bridge('text', input)).text
+    case 'browser_evaluate':
+      return bridge('evaluate', input)
+    case 'browser_screenshot': {
+      const shot = await bridge('screenshot', input)
+      return { kind: 'image', mediaType: shot.mediaType ?? 'image/jpeg', data: shot.data, description: `Screenshot of ${shot.url}` } satisfies ImageResult
+    }
+    case 'web_fetch': {
+      const res = await fetch(input.url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36' },
+        signal: AbortSignal.timeout(30_000)
+      })
+      const type = res.headers.get('content-type') ?? ''
+      const body = await res.text()
+      const text = type.includes('html') ? htmlToText(body) : body
+      return `HTTP ${res.status} ${res.url}\n\n${clip(text, input.maxChars ?? 20_000)}`
+    }
+    case 'list_files':
+      return listFiles(ctx, input.path, input.depth ?? 2)
+    case 'read_file': {
+      const full = resolveInProject(ctx, input.path)
+      const lines = (await fs.readFile(full, 'utf8')).split(/\r?\n/)
+      const start = (input.offset ?? 1) - 1
+      const slice = lines.slice(start, start + (input.limit ?? 800))
+      const body = slice.map((l, i) => `${String(start + i + 1).padStart(5)}| ${l}`).join('\n')
+      return clip(`${toRel(ctx, full)} (${lines.length} lines)\n${body}`)
+    }
+    case 'search_files':
+      return searchFiles(ctx, input.pattern, input.glob, input.maxResults ?? 100)
+    case 'write_file': {
+      const full = resolveInProject(ctx, input.path)
+      await fs.mkdir(path.dirname(full), { recursive: true })
+      await fs.writeFile(full, input.content, 'utf8')
+      return `Wrote ${toRel(ctx, full)} (${input.content.length} chars)`
+    }
+    case 'edit_file': {
+      const full = resolveInProject(ctx, input.path)
+      const text = await fs.readFile(full, 'utf8')
+      const count = text.split(input.oldText).length - 1
+      if (count === 0) throw new Error('oldText was not found in the file.')
+      if (count > 1 && !input.replaceAll) throw new Error(`oldText matches ${count} places; make it unique or set replaceAll.`)
+      const next = input.replaceAll ? text.split(input.oldText).join(input.newText) : text.replace(input.oldText, () => input.newText)
+      await fs.writeFile(full, next, 'utf8')
+      return `Edited ${toRel(ctx, full)} (${input.replaceAll ? count : 1} replacement${count > 1 && input.replaceAll ? 's' : ''})`
+    }
+    case 'run_command':
+      return runShell(input.command, projectRoot(ctx), input.timeoutSecs ?? 120)
+    case 'run_python': {
+      if (!env.workerUrl) throw new Error('The Python worker is not running.')
+      const res = await fetch(`${env.workerUrl}/exec`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.internalToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: input.code, cwd: ctx.projectPath ?? null, timeout: input.timeoutSecs ?? 120 })
+      })
+      if (!res.ok) throw new Error(`Python worker error ${res.status}`)
+      return res.json()
+    }
+    case 'schedule_task': {
+      const job = await backend<{ id: string; next_run_at: string | null }>('/jobs', {
+        method: 'POST',
+        body: {
+          name: input.name,
+          schedule: input.schedule,
+          kind: 'agent',
+          project_id: ctx.projectId ?? null,
+          payload: { prompt: input.prompt, provider_id: ctx.providerId, model_id: ctx.modelId }
+        }
+      })
+      return { created: true, jobId: job.id, nextRun: job.next_run_at }
+    }
+  }
+}

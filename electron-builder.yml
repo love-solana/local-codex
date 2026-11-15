@@ -7,6 +7,17 @@ files:
   - out/**
   - package.json
 asar: true
+extraResources:
+  - from: backend/target/release/ebb-backend.exe
+    to: services/backend/ebb-backend.exe
+  - from: agent/.output
+    to: services/agent
+  - from: worker
+    to: services/worker
+    filter:
+      - main.py
+      - pyproject.toml
+      - uv.lock
 win:
   target:
     - nsis

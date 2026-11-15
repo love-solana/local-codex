@@ -1,0 +1,108 @@
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import { agentApi, backendApi } from '@/lib/services'
+import type { ModelGroup, Project } from '@/lib/types'
+
+export type ChatMode = 'chat' | 'agent'
+export type SettingsSection = 'providers' | 'models' | 'mcp' | 'automations' | 'services' | 'general'
+
+export interface ModelChoice {
+  providerId: string
+  modelId: string
+}
+
+interface ChatPrefs {
+  mode: ChatMode
+  model: ModelChoice | null
+  autoApprove: boolean
+  projectId: string | null
+  sidebarOpen: boolean
+  setMode(mode: ChatMode): void
+  setModel(model: ModelChoice | null): void
+  setAutoApprove(value: boolean): void
+  setProjectId(id: string | null): void
+  toggleSidebar(open?: boolean): void
+}
+
+export const useChatPrefs = create<ChatPrefs>()(
+  persist(
+    (set) => ({
+      mode: 'chat',
+      model: null,
+      autoApprove: false,
+      projectId: null,
+      sidebarOpen: true,
+      setMode: (mode) => set({ mode }),
+      setModel: (model) => set({ model }),
+      setAutoApprove: (autoApprove) => set({ autoApprove }),
+      setProjectId: (projectId) => set({ projectId }),
+      toggleSidebar: (open) => set((s) => ({ sidebarOpen: open ?? !s.sidebarOpen }))
+    }),
+    { name: 'chat:prefs' }
+  )
+)
+
+interface ChatData {
+  projects: Project[]
+  models: ModelGroup[]
+  modelsLoading: boolean
+  settingsOpen: boolean
+  settingsSection: SettingsSection
+  /** A thread another surface (e.g. an automation run) asked the chat to open. */
+  pendingThreadId: string | null
+  openThread(id: string): void
+  clearPendingThread(): void
+  loadProjects(): Promise<void>
+  loadModels(): Promise<void>
+  addProject(path: string): Promise<Project>
+  removeProject(id: string): Promise<void>
+  openSettings(section?: SettingsSection): void
+  closeSettings(): void
+}
+
+export const useChatData = create<ChatData>((set, get) => ({
+  projects: [],
+  models: [],
+  modelsLoading: false,
+  settingsOpen: false,
+  settingsSection: 'providers',
+  pendingThreadId: null,
+  openThread: (id) => set({ pendingThreadId: id, settingsOpen: false }),
+  clearPendingThread: () => set({ pendingThreadId: null }),
+
+  async loadProjects() {
+    set({ projects: await backendApi<Project[]>('/projects') })
+  },
+
+  async loadModels() {
+    set({ modelsLoading: true })
+    try {
+      const models = await agentApi<ModelGroup[]>('/api/models')
+      set({ models })
+      const prefs = useChatPrefs.getState()
+      const current = prefs.model
+      const valid = current && models.some((g) => g.providerId === current.providerId && g.models.some((m) => m.id === current.modelId))
+      if (!valid) {
+        const first = models.find((g) => g.models.length)
+        prefs.setModel(first ? { providerId: first.providerId, modelId: first.models[0].id } : null)
+      }
+    } finally {
+      set({ modelsLoading: false })
+    }
+  },
+
+  async addProject(path) {
+    const project = await backendApi<Project>('/projects', { method: 'POST', body: { path } })
+    await get().loadProjects()
+    return project
+  },
+
+  async removeProject(id) {
+    await backendApi(`/projects/${id}`, { method: 'DELETE' })
+    if (useChatPrefs.getState().projectId === id) useChatPrefs.getState().setProjectId(null)
+    await get().loadProjects()
+  },
+
+  openSettings: (section) => set((s) => ({ settingsOpen: true, settingsSection: section ?? s.settingsSection })),
+  closeSettings: () => set({ settingsOpen: false })
+}))

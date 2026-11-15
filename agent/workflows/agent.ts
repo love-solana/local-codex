@@ -1,0 +1,77 @@
+import { WorkflowAgent, type ModelCallStreamPart } from '@ai-sdk/workflow'
+import { isStepCount, jsonSchema, tool, type ModelMessage, type ToolSet } from 'ai'
+import { getWritable } from 'workflow'
+import { TOOL_DEFS, toolNamesFor, type ToolContext, type ToolDef } from '../src/lib/tool-defs'
+import { ProviderModel } from './model'
+import { callMcpToolStep, listMcpToolsStep, runToolStep } from './steps'
+
+export interface AgentRunInput {
+  messages: ModelMessage[]
+  providerId: string
+  providerKind: string
+  modelId: string
+  instructions: string
+  ctx: ToolContext
+  autoApprove: boolean
+  maxSteps?: number
+}
+
+export interface AgentRunOutput {
+  text: string
+  messages: ModelMessage[]
+}
+
+function toModelOutput({ output }: { output: unknown }) {
+  const image = output as { kind?: string; mediaType?: string; data?: string; description?: string } | null
+  if (image && image.kind === 'image' && image.data && image.mediaType) {
+    return {
+      type: 'content' as const,
+      value: [
+        { type: 'text' as const, text: image.description ?? 'Screenshot' },
+        { type: 'file' as const, mediaType: image.mediaType, data: { type: 'data' as const, data: image.data } }
+      ]
+    }
+  }
+  return typeof output === 'string' ? { type: 'text' as const, value: output } : { type: 'json' as const, value: (output ?? null) as never }
+}
+
+/** Durable agent loop: every model call and tool call is a retried, persisted workflow step. */
+export async function agentWorkflow(input: AgentRunInput): Promise<AgentRunOutput> {
+  'use workflow'
+
+  const tools: ToolSet = {}
+  for (const name of toolNamesFor('agent', Boolean(input.ctx.projectPath))) {
+    const def: ToolDef = TOOL_DEFS[name]
+    tools[name] = tool({
+      description: def.description,
+      inputSchema: def.inputSchema,
+      needsApproval: !input.autoApprove && Boolean(def.risky),
+      execute: (args: unknown) => runToolStep(name, args, input.ctx),
+      toModelOutput
+    }) as ToolSet[string]
+  }
+
+  for (const def of await listMcpToolsStep()) {
+    tools[def.name] = tool({
+      description: def.description,
+      inputSchema: jsonSchema(def.inputSchema as never),
+      execute: (args: unknown) => callMcpToolStep(def.serverId, def.tool, args as Record<string, unknown>),
+      toModelOutput
+    }) as ToolSet[string]
+  }
+
+  const agent = new WorkflowAgent({
+    model: new ProviderModel(input.providerId, input.modelId, input.providerKind),
+    instructions: input.instructions,
+    tools,
+    stopWhen: isStepCount(input.maxSteps ?? 60)
+  })
+
+  const result = await agent.stream({
+    messages: input.messages,
+    writable: getWritable<ModelCallStreamPart>()
+  })
+
+  const lastText = [...result.steps].reverse().find((s) => s.text)?.text ?? ''
+  return { text: lastText, messages: result.messages }
+}
