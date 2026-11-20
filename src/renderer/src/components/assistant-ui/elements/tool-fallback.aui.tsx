@@ -38,6 +38,8 @@ import {
 } from "./collapsible-root";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { getToolPresentation } from "./tool-presentation";
+import { activityLabel, FileChangeActivity, isFileChange, objectValue, toolDetailsComponent, toolResultFailed, type ToolArgs } from "@/features/chat/tool-details";
 
 const ANIMATION_DURATION = 200;
 
@@ -102,9 +104,8 @@ function ToolFallbackRoot({
 
 type ToolStatus = ToolCallMessagePartStatus["type"];
 
-const statusIconMap: Record<ToolStatus, React.ElementType> = {
+const statusIconMap: Partial<Record<ToolStatus, React.ElementType>> = {
   running: LoaderIcon,
-  complete: CheckIcon,
   incomplete: XCircleIcon,
   "requires-action": AlertCircleIcon,
 };
@@ -140,6 +141,8 @@ function ToolFallbackDuration({
 
 function ToolFallbackTrigger({
   toolName,
+  args = {},
+  result,
   status,
   isError,
   responseDeliveryStatus,
@@ -147,32 +150,39 @@ function ToolFallbackTrigger({
   ...props
 }: React.ComponentProps<typeof CollapsibleTrigger> & {
   toolName: string;
+  args?: ToolArgs;
+  result?: unknown;
   status?: ToolCallMessagePartStatus;
   isError?: ToolCallMessagePart["isError"];
   responseDeliveryStatus?: ToolCallMessagePart["responseDeliveryStatus"];
 }) {
   const reportedType = status?.type ?? "complete";
   const statusType =
-    reportedType === "complete" && isError ? "incomplete" : reportedType;
+    reportedType === "complete" && (isError || toolResultFailed(result)) ? "incomplete" : reportedType;
   const isRunning = statusType === "running";
   const isCancelled =
     status?.type === "incomplete" && status.reason === "cancelled";
 
-  const Icon = statusIconMap[statusType];
-  const label =
+  const presentation = getToolPresentation(toolName);
+  const Icon = statusIconMap[statusType] ?? presentation.icon;
+  const baseLabel =
     responseDeliveryStatus === "queued"
-      ? "Reply queued, not sent yet"
+      ? `${presentation.title} · reply queued`
       : statusType === "running"
-        ? "Running tool"
+        ? presentation.running
         : statusType === "requires-action"
-          ? "Waiting on tool"
+          ? `${presentation.title} · needs your input`
           : statusType === "incomplete"
-            ? `${isCancelled ? "Cancelled" : "Failed"} tool`
-            : "Used tool";
+            ? `${presentation.title} · ${isCancelled ? "cancelled" : "failed"}`
+            : presentation.complete;
+  const label = statusType === 'running' || statusType === 'complete' || (statusType === 'incomplete' && !isCancelled)
+    ? activityLabel(toolName, args, baseLabel, isRunning, statusType === 'incomplete')
+    : baseLabel;
 
   return (
     <CollapsibleTrigger
       data-slot="tool-fallback-trigger"
+      title={label}
       className={cn(
         "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
         className,
@@ -182,7 +192,8 @@ function ToolFallbackTrigger({
       <Icon
         data-slot="tool-fallback-trigger-icon"
         className={cn(
-          "aui-tool-fallback-trigger-icon size-4 shrink-0",
+          "aui-tool-fallback-trigger-icon size-3.5 shrink-0",
+          statusType === "incomplete" && !isCancelled && "text-destructive",
           isCancelled && "text-muted-foreground",
           isRunning && "animate-spin [animation-duration:0.6s]",
         )}
@@ -190,18 +201,18 @@ function ToolFallbackTrigger({
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
-          "aui-tool-fallback-trigger-label-wrapper inline-block min-w-0 text-start leading-none wrap-anywhere",
+          "aui-tool-fallback-trigger-label-wrapper inline-block min-w-0 truncate text-start leading-5",
           isCancelled && "text-muted-foreground line-through",
           isRunning && "shimmer motion-reduce:animate-none",
         )}
       >
-        {label}: <b>{toolName}</b>
+        {label}
       </span>
       <ToolFallbackDuration />
       <ChevronDownIcon
         data-slot="tool-fallback-trigger-chevron"
         className={cn(
-          "aui-tool-fallback-trigger-chevron size-4 shrink-0",
+          "aui-tool-fallback-trigger-chevron size-3 shrink-0 opacity-40 group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100",
           "transition-transform duration-(--animation-duration) ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
           "-rotate-90",
           "group-data-open/trigger:rotate-0",
@@ -1199,7 +1210,9 @@ function ToolFallbackApprovalImpl({
 }
 
 const ToolFallbackImpl: ToolCallMessagePartComponent = ({
+  toolCallId,
   toolName,
+  args,
   argsText,
   result,
   isError,
@@ -1214,6 +1227,9 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   const isCancelled =
     status?.type === "incomplete" && status.reason === "cancelled";
   const isRequiresAction = status?.type === "requires-action";
+  const DetailComponent = toolDetailsComponent(toolName);
+  const toolArgs = objectValue(args);
+  const change = status?.type === 'complete' && !isError && isFileChange(result) ? result : null;
   const shouldRenderApproval =
     approval != null ||
     (isRequiresAction && offersInterruptAction(status, approval, interrupt));
@@ -1253,18 +1269,20 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
 
   return (
     <ToolFallbackRoot open={open} onOpenChange={setOpen}>
-      <ToolFallbackTrigger
+      {change ? <div className="flex min-w-0 items-center gap-1"><FileChangeActivity id={toolCallId} change={change} /><CollapsibleTrigger data-slot="tool-fallback-trigger" aria-label={`Details for ${change.path}`} className="shrink-0 rounded p-1 text-muted-foreground hover:text-foreground"><ChevronDownIcon className="size-3" /></CollapsibleTrigger></div> : <ToolFallbackTrigger
         toolName={toolName}
+        args={toolArgs}
+        result={result}
         status={status}
         isError={isError}
         responseDeliveryStatus={responseDeliveryStatus}
-      />
+      />}
       <ToolFallbackContent>
         <ToolFallbackError status={status} />
-        <ToolFallbackArgs
+        {DetailComponent ? <DetailComponent args={toolArgs} result={result} running={status?.type === 'running'} /> : <ToolFallbackArgs
           argsText={argsText}
           className={cn(isCancelled && "opacity-60")}
-        />
+        />}
         {shouldRenderApproval && (
           <ToolFallbackApproval
             addResult={addResult}
@@ -1295,7 +1313,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
             }}
           />
         )}
-        <ToolFallbackResult result={result} />
+        {!DetailComponent && <ToolFallbackResult result={result} />}
       </ToolFallbackContent>
     </ToolFallbackRoot>
   );

@@ -1,0 +1,32 @@
+import { createRoot } from 'react-dom/client'
+import { AssistantRuntimeProvider, useLocalRuntime } from '@assistant-ui/react'
+import { Thread } from '@/components/assistant-ui/elements/thread.aui'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { WorkspacePanel } from '@/features/workspace/workspace-panel'
+import { fileChangeResult } from '@shared/tool-results'
+import '@/styles/globals.css'
+
+window.desktop = { browser: { activate: async () => {} } } as never
+const call = (id: string, name: string, args: Record<string, unknown>, result?: unknown, extra = {}) => ({ type: 'tool-call' as const, toolCallId: id, toolName: name, args, argsText: JSON.stringify(args), ...(result === undefined ? {} : { result }), ...extra })
+const change = fileChangeResult('src/main.rs', 'E:/demo', 'fn main() {\n    println!("Hello");\n}\n', 'fn main() {\n    println!("Ready");\n    println!("Running");\n}\n', false)
+const messages = [{
+  id: 'preview', role: 'assistant' as const, status: { type: 'complete' as const, reason: 'stop' as const }, content: [
+    { type: 'text' as const, text: 'I’ll update the entry point and run the project directly in PowerShell.' },
+    call('shell-success', 'run_command', { command: 'cargo run', shell: 'powershell' }, { kind: 'shell', shell: 'powershell', command: 'cargo run', cwd: 'E:/demo', stdout: '   Compiling demo v0.1.0\n    Finished dev profile\n     Running target/debug/demo.exe\nReady\nRunning', stderr: '', exitCode: 0, durationMs: 1230, timedOut: false }),
+    call('edit', 'edit_file', { path: 'src/main.rs', oldText: 'Hello', newText: 'Ready' }, change),
+    { type: 'text' as const, text: 'The entry point is updated. Here is a failed command to check error presentation.' },
+    call('shell-failed', 'run_command', { command: 'cargo check', shell: 'cmd' }, { kind: 'shell', shell: 'cmd', command: 'cargo check', cwd: 'E:/demo', stdout: '', stderr: 'error: could not find Cargo.toml', exitCode: 101, durationMs: 80, timedOut: false }),
+    { type: 'text' as const, text: 'Browser inspection and project search use readable details too.' },
+    call('search', 'search_files', { pattern: 'main', glob: '*.rs' }, 'src/main.rs:1: fn main() {'),
+    call('read', 'read_file', { path: 'Cargo.toml' }, 'Cargo.toml (3 lines)\n    1| [package]\n    2| name = "demo"\n    3| version = "0.1.0"'),
+  ],
+}]
+
+function Preview() {
+  const state = new URLSearchParams(window.location.search).get('state')
+  const initialMessages = state === 'approval' ? [{ id: 'approval', role: 'assistant' as const, status: { type: 'requires-action' as const, reason: 'tool-calls' as const }, content: [call('approve-shell', 'run_command', { command: 'cargo run', shell: 'powershell' }, undefined, { approval: { id: 'approval-one' } })] }] : messages
+  const runtime = useLocalRuntime({ async *run() { yield { content: [{ type: 'text', text: 'Preview only' }] } } }, { initialMessages })
+  return <TooltipProvider><AssistantRuntimeProvider runtime={runtime}><div className="flex h-screen flex-col bg-background text-foreground"><header className="border-b px-4 py-2 text-xs text-muted-foreground">Tool activity preview · fixture data</header><div className="grid min-h-0 flex-1 grid-cols-2"><div className="min-h-0 border-e"><Thread /></div><WorkspacePanel /></div></div></AssistantRuntimeProvider></TooltipProvider>
+}
+document.documentElement.classList.add('dark')
+createRoot(document.getElementById('root')!).render(<Preview />)

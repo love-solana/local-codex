@@ -1,4 +1,5 @@
-import { spawn } from 'node:child_process'
+import { runShell } from './shell'
+import { fileChangeResult } from '../../../src/shared/tool-results'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { env } from '../env'
@@ -122,34 +123,6 @@ function htmlToText(html: string): string {
     .trim()
 }
 
-function runShell(command: string, cwd: string, timeoutSecs: number): Promise<string> {
-  return new Promise((resolve) => {
-    const isWin = process.platform === 'win32'
-    const child = isWin
-      ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { cwd, windowsHide: true })
-      : spawn('sh', ['-c', command], { cwd })
-    let out = ''
-    const append = (chunk: Buffer): void => {
-      if (out.length < MAX_TEXT * 2) out += chunk.toString('utf8')
-    }
-    child.stdout.on('data', append)
-    child.stderr.on('data', append)
-    const timer = setTimeout(() => {
-      if (isWin && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
-      else child.kill('SIGKILL')
-      out += `\n[timed out after ${timeoutSecs}s]`
-    }, timeoutSecs * 1000)
-    child.on('close', (code) => {
-      clearTimeout(timer)
-      resolve(clip(`${out}\n[exit code ${code}]`.trim()))
-    })
-    child.on('error', (err) => {
-      clearTimeout(timer)
-      resolve(`Failed to start: ${err.message}`)
-    })
-  })
-}
-
 export async function runTool(name: ToolName, input: any, ctx: ToolContext): Promise<unknown> {
   switch (name) {
     case 'browser_tabs':
@@ -206,9 +179,13 @@ export async function runTool(name: ToolName, input: any, ctx: ToolContext): Pro
       return searchFiles(ctx, input.pattern, input.glob, input.maxResults ?? 100)
     case 'write_file': {
       const full = resolveInProject(ctx, input.path)
+      const before = await fs.readFile(full, 'utf8').catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return null
+        throw error
+      })
       await fs.mkdir(path.dirname(full), { recursive: true })
       await fs.writeFile(full, input.content, 'utf8')
-      return `Wrote ${toRel(ctx, full)} (${input.content.length} chars)`
+      return fileChangeResult(toRel(ctx, full), projectRoot(ctx), before ?? '', input.content, before === null)
     }
     case 'edit_file': {
       const full = resolveInProject(ctx, input.path)
@@ -218,10 +195,10 @@ export async function runTool(name: ToolName, input: any, ctx: ToolContext): Pro
       if (count > 1 && !input.replaceAll) throw new Error(`oldText matches ${count} places; make it unique or set replaceAll.`)
       const next = input.replaceAll ? text.split(input.oldText).join(input.newText) : text.replace(input.oldText, () => input.newText)
       await fs.writeFile(full, next, 'utf8')
-      return `Edited ${toRel(ctx, full)} (${input.replaceAll ? count : 1} replacement${count > 1 && input.replaceAll ? 's' : ''})`
+      return fileChangeResult(toRel(ctx, full), projectRoot(ctx), text, next, false)
     }
     case 'run_command':
-      return runShell(input.command, projectRoot(ctx), input.timeoutSecs ?? 120)
+      return runShell(input.command, resolveInProject(ctx, input.cwd), input.timeoutSecs ?? 120, input.shell)
     case 'run_python': {
       if (!env.workerUrl) throw new Error('The Python worker is not running.')
       const res = await fetch(`${env.workerUrl}/exec`, {

@@ -25,6 +25,11 @@ export function buildInstructions(c: InstructionContext): string {
     '- Use browser_read_text to read long content, browser_screenshot when layout or images matter.',
     '- If a page shows a login, captcha, payment or anything irreversible, stop and ask the user before continuing.',
     '',
+    'Commands and code:',
+    '- You can execute shell commands directly with run_command in both Chat and Agent modes when a project is selected. Do not claim you can only run Python.',
+    '- Use run_command for cargo, npm, git, builds and system commands. On Windows choose shell="powershell" or shell="cmd" as appropriate. Do not wrap shell commands in Python subprocess or os.system.',
+    '- Reserve run_python for actual Python calculations and data processing. Use the file tools to read and edit project files.',
+    '',
     'Formatting: reply in Markdown. Keep answers concise; show code in fenced blocks.'
   ]
   if (!c.autoApprove) lines.push('Some tools (writing files, running commands or code, scheduling) ask the user for approval first. If a call is denied, adapt instead of retrying it unchanged.')

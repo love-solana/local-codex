@@ -16,6 +16,8 @@
     "build:agent": "npm --prefix agent run build",
     "build:services": "npm run build:backend && npm run build:agent",
     "smoke": "node scripts/smoke-services.mjs",
+    "test:tools": "node --test scripts/tool-features.test.cjs",
+    "test:tool-ui": "node scripts/tool-ui-smoke.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
     "typecheck:agent": "npm --prefix agent run typecheck",

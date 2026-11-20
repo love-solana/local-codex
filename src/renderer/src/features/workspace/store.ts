@@ -62,6 +62,8 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   },
 
   openTool(kind, replaceId) {
+    const existing = !replaceId && get().tabs.find((t) => t.kind === kind)
+    if (existing) { get().activate(existing.id); return }
     const id = `${kind}-${++toolCounter}`
     const { tabs } = get()
     const replaced = replaceId ? tabs.find((t) => t.id === replaceId) : undefined

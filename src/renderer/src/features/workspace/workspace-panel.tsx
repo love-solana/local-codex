@@ -5,6 +5,7 @@ import { BrowserPanel } from '@/features/browser/browser-panel'
 import { useActiveBrowserTab, useWorkspace } from './store'
 import { TabStrip } from './tab-strip'
 import { ToolPlaceholder } from './tool-placeholder'
+import { ChangesPanel } from './changes-panel'
 
 function EmptyWorkspace() {
   const newTab = useWorkspace((s) => s.newTab)
@@ -34,6 +35,8 @@ export function WorkspacePanel() {
         <EmptyWorkspace />
       ) : active.kind === 'browser' ? (
         browserTab && <BrowserPanel tab={browserTab} />
+      ) : active.kind === 'changes' ? (
+        <ChangesPanel />
       ) : (
         <ToolPlaceholder kind={active.kind} />
       )}

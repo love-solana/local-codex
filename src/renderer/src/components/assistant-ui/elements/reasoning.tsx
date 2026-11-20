@@ -178,7 +178,11 @@ function ReasoningTrigger({
   active?: boolean;
   duration?: number | undefined;
 }) {
-  const durationText = duration ? ` (${duration}s)` : "";
+  const label = active
+    ? "Thinking…"
+    : duration !== undefined
+      ? `Thought for ${duration}s`
+      : "Thought process";
 
   return (
     <CollapsibleTrigger
@@ -200,7 +204,7 @@ function ReasoningTrigger({
           active && "shimmer motion-reduce:animate-none",
         )}
       >
-        Reasoning{durationText}
+        {label}
       </span>
       <ChevronDownIcon
         data-slot="reasoning-trigger-chevron"

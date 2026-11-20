@@ -129,14 +129,14 @@ export const TOOL_DEFS = {
     modes: ['agent']
   },
   run_command: {
-    description: 'Run a shell command (PowerShell on Windows, sh elsewhere) in the project folder and return its output.',
-    inputSchema: z.object({ command: z.string(), timeoutSecs: z.number().int().min(1).max(1800).optional() }),
+    description: 'Run a command directly in the project folder. Supports PowerShell and CMD on Windows, sh elsewhere. Use this for cargo, npm, git, builds and system commands instead of Python subprocess. Returns stdout, stderr and exit code.',
+    inputSchema: z.object({ command: z.string(), shell: z.enum(['powershell', 'cmd', 'sh']).optional().describe('Default: powershell on Windows, sh elsewhere'), cwd: z.string().optional().describe('Working directory relative to the project; defaults to project root'), timeoutSecs: z.number().int().min(1).max(1800).optional() }),
     risky: true,
     project: true,
-    modes: ['agent']
+    modes: ['chat', 'agent']
   },
   run_python: {
-    description: 'Run a Python 3 script and return stdout/stderr. Good for calculations, data processing and quick scripts.',
+    description: 'Run Python 3 for calculations and data processing. For shell commands, builds or programs such as cargo/npm/git, use run_command directly instead of subprocess.',
     inputSchema: z.object({ code: z.string(), timeoutSecs: z.number().int().min(1).max(600).optional() }),
     risky: true,
     modes: ['chat', 'agent']

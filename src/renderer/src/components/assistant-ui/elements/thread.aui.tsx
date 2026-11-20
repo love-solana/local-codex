@@ -25,6 +25,8 @@ import {
 import { TooltipIconButton } from "@/components/assistant-ui/elements/tooltip-icon-button";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { summarizeToolActivities } from "@/features/chat/tool-summary";
+import { ChangeCounts } from "@/features/workspace/changes-panel";
 import { cn } from "@/lib/utils";
 import {
   ActionBarMorePrimitive,
@@ -64,6 +66,9 @@ import {
   PlayIcon,
   ThumbsDownIcon,
   ThumbsUpIcon,
+  FilePenLineIcon,
+  TerminalIcon,
+  SearchIcon,
 } from "lucide-react";
 import {
   createContext,
@@ -82,17 +87,23 @@ const DefaultToolGroup: FC<PropsWithChildren<{ group: ThreadGroupPart }>> = ({
   group,
   children,
 }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<boolean | undefined>(undefined);
+  const parts = useAuiState((s) => s.message.parts);
+  const running = group.status.type === 'running';
+  const summary = summarizeToolActivities(group.indices.map((index) => parts[index]).filter((part) => part !== undefined), running);
 
   return (
     <ToolGroupRoot
       variant="ghost"
-      open={open || group.counts.requiresAction > 0}
+      open={group.counts.requiresAction > 0 || (open ?? running)}
       onOpenChange={setOpen}
     >
       <ToolGroupTrigger
         count={group.indices.length}
-        active={group.status.type === "running"}
+        active={running}
+        label={summary.label}
+        icon={summary.hasEdits ? FilePenLineIcon : summary.hasCommands ? TerminalIcon : SearchIcon}
+        suffix={<>{(summary.added > 0 || summary.removed > 0) && <ChangeCounts added={summary.added} removed={summary.removed} />}{summary.failed > 0 && <span className="shrink-0 text-xs text-rose-400">{summary.failed} failed</span>}{summary.cancelled > 0 && <span className="shrink-0 text-xs text-muted-foreground">{summary.cancelled} cancelled</span>}</>}
       />
       <ToolGroupContent>{children}</ToolGroupContent>
     </ToolGroupRoot>
