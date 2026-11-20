@@ -39,7 +39,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { getToolPresentation } from "./tool-presentation";
-import { activityLabel, FileChangeActivity, isFileChange, objectValue, toolDetailsComponent, toolResultFailed, type ToolArgs } from "@/features/chat/tool-details";
+import { activityLabel, FileChangeActivity, RecordedToolChanges, isFileChange, objectValue, toolDetailsComponent, toolResultFailed, type ToolArgs } from "@/features/chat/tool-details";
 
 const ANIMATION_DURATION = 200;
 
@@ -1277,6 +1277,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
         isError={isError}
         responseDeliveryStatus={responseDeliveryStatus}
       />}
+      <RecordedToolChanges result={result} toolCallId={toolCallId} direct={Boolean(change)} />
       <ToolFallbackContent>
         <ToolFallbackError status={status} />
         {DetailComponent ? <DetailComponent args={toolArgs} result={result} running={status?.type === 'running'} /> : <ToolFallbackArgs

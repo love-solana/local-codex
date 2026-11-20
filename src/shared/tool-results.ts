@@ -24,11 +24,36 @@ export interface FileChangeResult {
   kind: 'file-change'
   path: string
   projectPath: string
-  operation: 'created' | 'edited'
+  operation: 'created' | 'edited' | 'deleted'
   added: number
   removed: number
   lines: DiffLine[]
   truncated: boolean
+  id?: string
+  sequence?: number
+  createdAt?: string
+  source?: string
+  threadId?: string | null
+}
+
+export interface ProjectChangesResponse {
+  projectPath: string
+  entries: FileChangeResult[]
+  cursor: number
+  warning?: string
+}
+
+export function resultFileChanges(result: unknown): FileChangeResult[] {
+  if (!result || typeof result !== 'object') return []
+  const item = result as { kind?: string; changes?: unknown[] }
+  const valid = (value: unknown): value is FileChangeResult => {
+    if (!value || typeof value !== 'object') return false
+    const change = value as FileChangeResult
+    return change.kind === 'file-change' && typeof change.path === 'string' && typeof change.projectPath === 'string' && Array.isArray(change.lines) && typeof change.added === 'number' && typeof change.removed === 'number'
+  }
+  const changes = (Array.isArray(item.changes) ? item.changes : []).filter(valid)
+  if (valid(result) && !changes.some((change) => change.id && change.id === result.id)) changes.unshift(result)
+  return changes
 }
 
 // Bound the matrix for large rewrites. The fallback still produces a valid

@@ -26,7 +26,7 @@ function plan(messages) {
     const calls = [...text.matchAll(/\[\[tool:([\w-]+)\s*(\{.*?\})?\]\]/g)]
     const done = messages.filter((m) => m.role === 'tool').length
     if (done < calls.length) return { tool: calls[done] }
-    return { text: `Tool result: ${results.slice(0, 400)}` }
+    return { text: process.env.MOCK_LLM_READABLE_RESULTS ? 'The tool finished. You can review saved file edits in the Changes pane.' : `Tool result: ${results.slice(0, 400)}` }
   }
   const text = lastUserText(messages)
   const call = text.match(/\[\[tool:([\w-]+)\s*(\{.*?\})?\]\]/)

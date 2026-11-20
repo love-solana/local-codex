@@ -1,3 +1,5 @@
+import { resultFileChanges } from '@shared/tool-results'
+
 interface ActivityPart {
   type: string
   toolName?: string
@@ -20,6 +22,7 @@ export function summarizeToolActivities(parts: readonly ActivityPart[], running:
   let cancelled = 0
   let added = 0
   let removed = 0
+  const countedChanges = new Set<string>()
   for (const part of parts) {
     if (part.type !== 'tool-call') continue
     const args = part.args as { path?: string } | undefined
@@ -27,9 +30,16 @@ export function summarizeToolActivities(parts: readonly ActivityPart[], running:
     if (part.status?.type === 'incomplete' && part.status.reason === 'cancelled') cancelled++
     else if (part.isError || part.status?.type === 'incomplete' || result?.error || result?.timedOut || result?.timed_out || (result?.kind === 'shell' && result.exitCode === null) || (typeof result?.exitCode === 'number' && result.exitCode !== 0) || (typeof result?.exit_code === 'number' && result.exit_code !== 0)) failed++
     const name = part.toolName ?? ''
+    for (const change of resultFileChanges(part.result)) {
+      const key = change.id ?? `${change.projectPath}/${change.path}:${parts.indexOf(part)}`
+      if (countedChanges.has(key)) continue
+      countedChanges.add(key)
+      edits.add(change.path)
+      added += change.added
+      removed += change.removed
+    }
     if (name === 'write_file' || name === 'edit_file') {
       edits.add(args?.path ?? 'file')
-      if (result?.kind === 'file-change' && !part.isError) { added += result.added ?? 0; removed += result.removed ?? 0 }
     } else if (name === 'read_file' || name === 'list_files') reads.add(args?.path ?? '.')
     else if (name === 'search_files') searches++
     else if (name === 'run_command') commands++

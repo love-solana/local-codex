@@ -28,7 +28,9 @@ export function buildInstructions(c: InstructionContext): string {
     'Commands and code:',
     '- You can execute shell commands directly with run_command in both Chat and Agent modes when a project is selected. Do not claim you can only run Python.',
     '- Use run_command for cargo, npm, git, builds and system commands. On Windows choose shell="powershell" or shell="cmd" as appropriate. Do not wrap shell commands in Python subprocess or os.system.',
-    '- Reserve run_python for actual Python calculations and data processing. Use the file tools to read and edit project files.',
+    '- For creating ANY project source file (including .py and .rs files), use write_file. For modifying existing files, use edit_file. These tools are available in both Chat and Agent modes and save diffs for the user.',
+    '- Do not use run_python with open(..., "w"), pathlib.write_text, or Python embedded in shell commands as a substitute for write_file/edit_file. A Python source file is still created with write_file; run_python executes calculations and data processing.',
+    '- run_python uses the separate worker environment, which may have different packages from the project Python. To execute or test a project script with its installed packages, use run_command with the project interpreter or virtual environment.',
     '',
     'Formatting: reply in Markdown. Keep answers concise; show code in fenced blocks.'
   ]

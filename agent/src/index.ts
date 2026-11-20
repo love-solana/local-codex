@@ -20,6 +20,7 @@ import { mcpStatus } from './lib/mcp'
 import { registerModelResolver } from './lib/model-resolver'
 import { createLanguageModel, listModels, resolveModel, type ModelInfo } from './lib/providers'
 import type { ToolContext } from './lib/tool-defs'
+import { projectChanges } from './lib/project-changes'
 
 registerModelResolver()
 
@@ -105,6 +106,14 @@ app.get('/api/models', async (c) => {
 })
 
 // ---------- chat ----------
+
+// Project selection establishes a baseline. Polling also picks up writes from
+// shell/Python/external editors, independently of mounted chat tool components.
+app.get('/api/projects/:id/changes', async (c) => {
+  const project = await getProject(c.req.param('id'))
+  const after = Math.max(0, Number(c.req.query('after')) || 0)
+  return c.json(await projectChanges.scan({ projectId: project.id, projectPath: project.path }, after))
+})
 
 interface ChatBody {
   id?: string

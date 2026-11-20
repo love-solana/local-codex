@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
-import { Check, Copy, ExternalLink, FilePenLine, Loader2, XCircle } from 'lucide-react'
-import type { FileChangeResult } from '@shared/tool-results'
+import { Check, Copy, ExternalLink, FileMinus2, FilePenLine, Loader2, XCircle } from 'lucide-react'
+import { resultFileChanges, type FileChangeResult } from '@shared/tool-results'
 import { useChanges } from '@/features/workspace/changes-store'
 import { ChangeCounts } from '@/features/workspace/changes-panel'
 import { cn } from '@/lib/utils'
@@ -37,13 +37,20 @@ export function FileChangeActivity({ id, change }: { id: string; change: FileCha
   const remember = useChanges((s) => s.remember)
   const open = useChanges((s) => s.open)
   useEffect(() => { remember(id, change) }, [id, change, remember])
+  const Icon = change.operation === 'deleted' ? FileMinus2 : FilePenLine
   return <button type="button" onClick={() => open(id, change)} title={`${change.projectPath}/${change.path}`} className="group flex min-w-0 max-w-full items-center gap-2 py-1.5 text-start text-sm text-muted-foreground hover:text-foreground">
-    <FilePenLine className="size-3.5 shrink-0" />
-    <span className="shrink-0">{change.operation === 'created' ? 'Created' : 'Edited'}</span>
+    <Icon className="size-3.5 shrink-0" />
+    <span className="shrink-0">{change.operation === 'created' ? 'Created' : change.operation === 'deleted' ? 'Deleted' : 'Edited'}</span>
     <span className="truncate underline decoration-muted-foreground/40 underline-offset-2">{basename(change.path)}</span>
     <ChangeCounts added={change.added} removed={change.removed} />
     <ExternalLink className="size-3 shrink-0 opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60" />
   </button>
+}
+
+export function RecordedToolChanges({ result, toolCallId, direct = false }: { result: unknown; toolCallId: string; direct?: boolean }) {
+  const changes = resultFileChanges(result).filter((change) => !direct || change.id !== objectValue(result).id)
+  const warning = objectValue(result).trackingWarning
+  return <>{changes.map((change, i) => <FileChangeActivity key={change.id ?? i} id={change.id ?? `${toolCallId}:${i}`} change={change} />)}{typeof warning === 'string' && <p role="status" className="py-1 text-xs text-amber-500">{warning}</p>}</>
 }
 
 function CopyButton({ value }: { value: string }) {

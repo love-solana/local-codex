@@ -3,8 +3,10 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const { createRequire } = require('node:module')
-const { test } = require('node:test')
+const { test, after } = require('node:test')
 const ts = require('typescript')
+const journalDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ebb-journal-tests-'))
+after(() => fs.rmSync(journalDirectory, { recursive: true, force: true }))
 
 // Load the source directly, without producing build files or starting services.
 const cache = new Map()
@@ -15,12 +17,13 @@ function loadTs(relative) {
   cache.set(file, module.exports)
   const nativeRequire = createRequire(file)
   const requireSource = (specifier) => {
-    if (file.endsWith('tool-impl.ts') && specifier === '../env') return { env: {} }
+    if (specifier === '../env') return { env: { dataDir: journalDirectory } }
     if (file.endsWith('tool-impl.ts') && specifier === './backend') return { backend: () => { throw new Error('Unexpected backend request') } }
     if (specifier.startsWith('.')) {
       const source = path.resolve(path.dirname(file), specifier + '.ts')
       if (fs.existsSync(source)) return loadTs(path.relative(path.resolve(__dirname, '..'), source))
     }
+    if (specifier.startsWith('@shared/')) return loadTs('src/shared/' + specifier.slice('@shared/'.length) + '.ts')
     return nativeRequire(specifier)
   }
   const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023, esModuleInterop: true } }).outputText
@@ -32,11 +35,17 @@ const { runShell } = loadTs('agent/src/lib/shell.ts')
 const { toolNamesFor, TOOL_DEFS } = loadTs('agent/src/lib/tool-defs.ts')
 const { runTool } = loadTs('agent/src/lib/tool-impl.ts')
 const { summarizeToolActivities } = loadTs('src/renderer/src/features/chat/tool-summary.ts')
+const { ProjectChangeTracker } = loadTs('agent/src/lib/project-changes.ts')
 
 test('shell is available in chat and agent with a project, and still requires approval', () => {
   for (const mode of ['chat', 'agent']) {
     assert.ok(toolNamesFor(mode, true).includes('run_command'))
     assert.ok(!toolNamesFor(mode, false).includes('run_command'))
+    for (const name of ['write_file', 'edit_file']) {
+      assert.ok(toolNamesFor(mode, true).includes(name))
+      assert.ok(!toolNamesFor(mode, false).includes(name))
+      assert.equal(TOOL_DEFS[name].risky, true)
+    }
   }
   assert.equal(TOOL_DEFS.run_command.risky, true)
   assert.equal(TOOL_DEFS.run_command.inputSchema.parse({ command: 'cargo run', shell: 'cmd', cwd: 'src' }).shell, 'cmd')
@@ -93,8 +102,8 @@ test('large previews are bounded while counts include the full change', () => {
 
 test('activity summaries count unique files and include actual change totals and failures', () => {
   const result = summarizeToolActivities([
-    { type: 'tool-call', toolName: 'edit_file', args: { path: 'a.ts' }, result: { kind: 'file-change', added: 2, removed: 1 } },
-    { type: 'tool-call', toolName: 'edit_file', args: { path: 'a.ts' }, result: { kind: 'file-change', added: 1, removed: 0 } },
+    { type: 'tool-call', toolName: 'edit_file', args: { path: 'a.ts' }, result: { kind: 'file-change', path: 'a.ts', projectPath: 'project', lines: [], added: 2, removed: 1 } },
+    { type: 'tool-call', toolName: 'edit_file', args: { path: 'a.ts' }, result: { kind: 'file-change', path: 'a.ts', projectPath: 'project', lines: [], added: 1, removed: 0 } },
     { type: 'tool-call', toolName: 'run_command', result: { exitCode: 1 } },
   ], false)
   assert.equal(result.label, 'Edited 1 file, ran 1 command')
@@ -129,4 +138,54 @@ test('shell timeouts terminate the process tree and report a timeout', async () 
   const result = await runShell(process.platform === 'win32' ? 'Start-Sleep -Seconds 20' : 'sleep 20', process.cwd(), 0.2)
   assert.equal(result.timedOut, true)
   assert.notEqual(result.exitCode, 0)
+})
+
+test('platform history tracks real filesystem edits and deletions without Git and survives a new tracker', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ebb-project-tracking-'))
+  const root = path.join(base, 'project')
+  const storage = path.join(base, 'history')
+  fs.mkdirSync(root)
+  fs.writeFileSync(path.join(root, 'existing.txt'), 'before\n')
+  const ctx = { projectPath: root, threadId: 'test-thread' }
+  try {
+    const tracker = new ProjectChangeTracker(storage)
+    assert.equal((await tracker.scan(ctx)).entries.length, 0)
+    fs.writeFileSync(path.join(root, 'existing.txt'), 'after\n')
+    fs.writeFileSync(path.join(root, 'created.py'), 'print("created")\n')
+    fs.mkdirSync(path.join(root, 'node_modules'))
+    fs.writeFileSync(path.join(root, 'node_modules', 'generated.js'), 'ignore')
+    fs.writeFileSync(path.join(root, '.env'), 'TOKEN=ignore')
+    const update = await tracker.scan(ctx, 0, 'run_python')
+    assert.equal(update.entries.length, 2)
+    assert.equal(update.entries.find((e) => e.path === 'created.py').operation, 'created')
+    assert.equal(update.entries.find((e) => e.path === 'existing.txt').removed, 1)
+    assert.ok(update.entries.every((e) => e.source === 'run_python' && e.threadId === 'test-thread'))
+    assert.equal(fs.existsSync(path.join(root, '.git')), false)
+    const restored = await new ProjectChangeTracker(storage).scan(ctx)
+    assert.deepEqual(restored.entries, update.entries)
+    fs.unlinkSync(path.join(root, 'created.py'))
+    const deleted = await tracker.scan(ctx, update.cursor)
+    assert.equal(deleted.entries.length, 1)
+    assert.equal(deleted.entries[0].operation, 'deleted')
+    assert.equal(deleted.entries[0].removed, 1)
+    assert.equal((await tracker.scan(ctx, deleted.cursor)).entries.length, 0)
+    const parallel = await Promise.all([new ProjectChangeTracker(storage).scan(ctx), new ProjectChangeTracker(storage).scan(ctx)])
+    assert.equal(parallel[0].cursor, parallel[1].cursor)
+    const other = path.join(base, 'other-project')
+    fs.mkdirSync(other)
+    assert.equal((await tracker.scan({ projectPath: other })).entries.length, 0)
+  } finally { fs.rmSync(base, { recursive: true, force: true }) }
+})
+
+test('real shell writes attach saved change records to their output', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ebb-shell-writing-'))
+  try {
+    const result = await runTool('run_command', { command: process.platform === 'win32' ? "Set-Content -LiteralPath 'new.rs' -Value 'fn main() {}'" : "printf 'fn main() {}\\n' > new.rs" }, { projectPath: root })
+    assert.equal(result.exitCode, 0)
+    assert.equal(result.changes.length, 1)
+    assert.equal(result.changes[0].path, 'new.rs')
+    assert.ok(result.changes[0].id)
+    assert.equal(result.changes[0].source, 'run_command')
+    assert.equal(fs.existsSync(path.join(root, '.git')), false)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
 })

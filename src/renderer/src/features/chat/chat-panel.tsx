@@ -10,6 +10,7 @@ import { ComposerExtra, ComposerHeader, Welcome } from './composer-controls'
 import { ChatRuntimeProvider } from './runtime'
 import { ChatSidebar } from './sidebar'
 import { toolUIs } from './tool-ui'
+import { ProjectChangesSync } from '@/features/workspace/changes-sync'
 
 const THREAD_COMPONENTS = { Welcome, ComposerExtra, ComposerHeader }
 
@@ -165,6 +166,7 @@ export function ChatPanel() {
 
   return (
     <section className="flex h-full min-w-0 flex-col bg-panel">
+      <ProjectChangesSync enabled={ready} />
       {ready && state ? (
         <ChatRuntimeProvider key={`${state.agentUrl}|${state.uiToken}`} agentUrl={state.agentUrl} token={state.uiToken}>
           <ChatBody />

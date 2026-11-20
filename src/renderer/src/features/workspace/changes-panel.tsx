@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FileCode2, GitCompare, Search } from 'lucide-react'
+import { FileCode2, GitCompare, Loader2, Search } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useChanges } from './changes-store'
 
@@ -8,13 +8,19 @@ export function ChangeCounts({ added, removed }: { added: number; removed: numbe
 }
 
 export function ChangesPanel() {
-  const entries = useChanges((s) => s.entries)
+  const allEntries = useChanges((s) => s.entries)
+  const projectPath = useChanges((s) => s.projectPath)
+  const loading = useChanges((s) => s.loading)
+  const error = useChanges((s) => s.error)
+  const warning = useChanges((s) => s.warning)
+  const projectId = useChanges((s) => s.projectId)
+  const entries = allEntries.filter((entry) => entry.projectPath === projectPath)
   const selectedId = useChanges((s) => s.selectedId)
   const select = useChanges((s) => s.select)
   const [query, setQuery] = useState('')
   const [view, setView] = useState<'diff' | 'file'>('diff')
   const selected = entries.find((e) => e.id === selectedId) ?? entries.at(-1)
-  if (!selected) return <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground"><GitCompare className="size-6" /><p className="text-sm">No file changes yet</p><p className="text-xs">Edits made by the assistant appear here.</p></div>
+  if (!selected) return <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-muted-foreground">{loading ? <Loader2 className="size-6 animate-spin" /> : <GitCompare className="size-6" />}<p className="text-sm">{loading ? 'Loading project changes…' : error ? 'Could not load project changes' : projectId ? 'No changes since tracking started' : 'Select a project to track changes'}</p><p role={error ? 'alert' : undefined} className="max-w-sm text-xs">{error || (projectId ? 'File edits and changes made by commands appear here automatically. Git is optional.' : 'Or open an edited filename in the chat.')}</p>{warning && <p className="text-xs text-amber-500">{warning}</p>}</div>
   const visibleLines = view === 'file' ? selected.lines.filter((l) => l.type !== 'removed') : selected.lines
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -26,6 +32,7 @@ export function ChangesPanel() {
           {(['diff', 'file'] as const).map((mode) => <button key={mode} aria-pressed={view === mode} onClick={() => setView(mode)} className={cn('rounded px-2 py-1', view === mode ? 'bg-accent text-foreground' : 'text-muted-foreground')}>{mode === 'diff' ? 'Changes' : 'File'}</button>)}
         </div>
       </header>
+      {(error || warning) && <p role="status" className="border-b px-4 py-2 text-xs text-amber-500">{error || warning}</p>}
       <div className="flex min-h-0 flex-1">
         <div className="min-w-0 flex-1 overflow-auto" key={`${selected.id}-${view}`}>
           <div className="min-w-full w-max py-3 font-mono text-xs leading-6" role="region" aria-label={`${selected.path} ${view}`}>
@@ -47,7 +54,7 @@ export function ChangesPanel() {
           </div>
         </aside>
       </div>
-      <footer className="border-t px-4 py-2 text-[11px] text-muted-foreground">Snapshot of this assistant edit{selected.operation === 'created' ? ' · New file' : ''}</footer>
+      <footer className="border-t px-4 py-2 text-[11px] text-muted-foreground">Saved file snapshot · {selected.operation === 'created' ? 'New file' : selected.operation === 'deleted' ? 'Deleted file' : 'Edited file'}{selected.createdAt && ` · ${new Date(selected.createdAt).toLocaleString()}`}<p className="mt-0.5 text-[10px]">Tracks UTF-8 text up to 1 MB per file. Generated folders, binary files and .env secrets are excluded. Git is optional.</p></footer>
     </div>
   )
 }

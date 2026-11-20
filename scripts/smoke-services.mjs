@@ -31,6 +31,7 @@ const urls = {
 }
 const sharedEnv = {
   ...process.env,
+  EBB_DATA_DIR: dataDir,
   EBB_UI_TOKEN: ui,
   EBB_INTERNAL_TOKEN: internal,
   EBB_BACKEND_URL: urls.backend,

@@ -115,18 +115,18 @@ export const TOOL_DEFS = {
     modes: ['chat', 'agent']
   },
   write_file: {
-    description: 'Create or overwrite a file in the project with the given content.',
+    description: 'Create or overwrite a project file, including Python/Rust/JS source code. Always use this instead of Python open/write or shell redirection to create source files. Saves a reviewable file diff.',
     inputSchema: z.object({ path: z.string(), content: z.string() }),
     risky: true,
     project: true,
-    modes: ['agent']
+    modes: ['chat', 'agent']
   },
   edit_file: {
-    description: 'Replace an exact, unique snippet in a project file with new text.',
-    inputSchema: z.object({ path: z.string(), oldText: z.string(), newText: z.string(), replaceAll: z.boolean().optional() }),
+    description: 'Edit a project source file by replacing an exact, unique snippet. Prefer this over writing files through Python or shell scripts. Saves a reviewable file diff.',
+    inputSchema: z.object({ path: z.string(), oldText: z.string().min(1), newText: z.string(), replaceAll: z.boolean().optional() }),
     risky: true,
     project: true,
-    modes: ['agent']
+    modes: ['chat', 'agent']
   },
   run_command: {
     description: 'Run a command directly in the project folder. Supports PowerShell and CMD on Windows, sh elsewhere. Use this for cargo, npm, git, builds and system commands instead of Python subprocess. Returns stdout, stderr and exit code.',

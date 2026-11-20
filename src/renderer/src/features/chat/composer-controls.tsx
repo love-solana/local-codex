@@ -23,8 +23,8 @@ function useOverlayMenu(): [boolean, (open: boolean) => void] {
 }
 
 const MODES: { id: ChatMode; label: string; icon: ComponentType<{ className?: string }>; hint: string }[] = [
-  { id: 'chat', label: 'Chat', icon: MessageSquare, hint: 'Chat — fast tool-loop agent with browser, web, Python and MCP tools' },
-  { id: 'agent', label: 'Agent', icon: Bot, hint: 'Agent — durable workflow agent that can also edit project files and run commands' }
+  { id: 'chat', label: 'Chat', icon: MessageSquare, hint: 'Chat — tool-loop assistant with browser, file editing, shell, Python and MCP tools' },
+  { id: 'agent', label: 'Agent', icon: Bot, hint: 'Agent — durable workflow for longer tasks using the same project tools' }
 ]
 
 function ModeToggle() {
@@ -180,8 +180,8 @@ function ProjectChip() {
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger render={<span />}>
-        <Chip icon={FolderOpen}>{current?.name ?? 'No project'}</Chip>
+      <DropdownMenuTrigger className="flex h-6 max-w-56 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
+        <FolderOpen className="size-3.5 shrink-0" /><span className="truncate">{current?.name ?? 'No project'}</span>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-64">
         <DropdownMenuLabel>{hasMessages ? 'Start a new chat in…' : 'Project'}</DropdownMenuLabel>
@@ -263,7 +263,7 @@ export function Welcome() {
       <p className="max-w-md text-xs text-muted-foreground">
         {mode === 'agent'
           ? 'Agent mode runs a durable workflow: it can drive the browser on the right, edit project files, run commands and use your MCP tools.'
-          : 'Ask anything. The assistant can browse in the built-in browser, fetch pages, run Python and call your MCP tools.'}
+          : 'Ask anything. The assistant can browse, edit project files, run PowerShell or CMD commands, and use Python or your MCP tools.'}
       </p>
     </div>
   )

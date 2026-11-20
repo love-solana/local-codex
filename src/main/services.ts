@@ -90,6 +90,7 @@ export class ServiceSupervisor {
       worker: `http://127.0.0.1:${workerPort}`
     }
     const shared = {
+      EBB_DATA_DIR: dataDir,
       EBB_UI_TOKEN: this.uiToken,
       EBB_INTERNAL_TOKEN: this.internalToken,
       EBB_BACKEND_URL: this.urls.backend,

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { env } from '../env'
 import { backend } from './backend'
 import type { ToolContext, ToolName } from './tool-defs'
+import { projectChanges } from './project-changes'
 
 const MAX_TEXT = 60_000
 const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', 'target', '.next', '.output', '.venv', '__pycache__', '.workflow-data', '.nitro'])
@@ -124,6 +125,28 @@ function htmlToText(html: string): string {
 }
 
 export async function runTool(name: ToolName, input: any, ctx: ToolContext): Promise<unknown> {
+  if (!ctx.projectPath || !['write_file', 'edit_file', 'run_command', 'run_python'].includes(name)) return executeTool(name, input, ctx)
+  let cursor = 0
+  let trackingWarning: string | undefined
+  try { cursor = (await projectChanges.scan(ctx)).cursor }
+  catch (error) { trackingWarning = `File change tracking unavailable: ${(error as Error).message}` }
+  let output: unknown
+  let failure: unknown
+  try { output = await executeTool(name, input, ctx) }
+  catch (error) { failure = error }
+  let changes: Awaited<ReturnType<typeof projectChanges.scan>>['entries'] = []
+  try { changes = (await projectChanges.scan(ctx, cursor, name)).entries }
+  catch (error) { trackingWarning = `File change tracking unavailable: ${(error as Error).message}` }
+  if (failure) throw failure
+  if (output && typeof output === 'object' && !Array.isArray(output)) {
+    const direct = output as { kind?: string; path?: string }
+    const recorded = direct.kind === 'file-change' ? changes.findLast((change) => change.path === direct.path) : undefined
+    return { ...output, ...recorded, changes, ...(trackingWarning ? { trackingWarning } : {}) }
+  }
+  return output
+}
+
+async function executeTool(name: ToolName, input: any, ctx: ToolContext): Promise<unknown> {
   switch (name) {
     case 'browser_tabs':
       return bridge('tabs', {})
