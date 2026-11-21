@@ -3,7 +3,7 @@ import { useWorkspace } from '@/features/workspace/store'
 
 export function BrowserViewport() {
   const ref = useRef<HTMLDivElement>(null)
-  const visible = useWorkspace((s) => s.overlays === 0 || s.freezing)
+  const visible = useWorkspace((s) => s.visible && (s.overlays === 0 || s.freezing))
   const snapshot = useWorkspace((s) => s.snapshot)
 
   useLayoutEffect(() => {

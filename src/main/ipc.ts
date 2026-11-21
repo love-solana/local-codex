@@ -2,6 +2,9 @@ import { dialog, ipcMain, shell, type BrowserWindow, type IpcMainInvokeEvent } f
 import { IPC, type ServiceName, type Viewport } from '@shared/ipc'
 import type { BrowserManager } from './browser/browser-manager'
 import type { ServiceSupervisor } from './services'
+import { TerminalManager } from './terminals'
+import { realpath, readdir, readFile, stat } from 'node:fs/promises'
+import path from 'node:path'
 
 const SERVICE_NAMES: ServiceName[] = ['backend', 'agent', 'worker']
 
@@ -22,6 +25,8 @@ function isServiceName(value: unknown): value is ServiceName {
 }
 
 export function registerIpc(win: BrowserWindow, browser: BrowserManager, services: ServiceSupervisor): void {
+  const terminals = new TerminalManager((event) => { if (!win.isDestroyed()) win.webContents.send(IPC.terminal.event, event) })
+  win.on('closed', () => terminals.dispose())
   const handle = (channel: string, fn: (...args: unknown[]) => unknown): void => {
     ipcMain.handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (event.sender !== win.webContents) throw new Error('Unauthorized IPC sender')
@@ -51,6 +56,36 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
   })
   handle(IPC.browser.state, () => browser.snapshot())
 
+  handle(IPC.terminal.create, (cwd, shell) => {
+    if (cwd !== undefined && !isString(cwd)) throw new Error('Invalid terminal folder')
+    if (shell !== undefined && !['powershell', 'cmd', 'sh'].includes(shell as string)) throw new Error('Invalid shell')
+    return terminals.create(cwd as string | undefined, shell as 'powershell' | 'cmd' | 'sh' | undefined)
+  })
+  handle(IPC.terminal.write, (id, data) => { if (isString(id) && typeof data === 'string') terminals.write(id, data) })
+  handle(IPC.terminal.resize, (id, cols, rows) => { if (isString(id) && typeof cols === 'number' && typeof rows === 'number') terminals.resize(id, cols, rows) })
+  handle(IPC.terminal.close, withId((id) => terminals.close(id)))
+
+  const projectTarget = async (root: unknown, relative: unknown) => {
+    if (!isString(root) || typeof relative !== 'string' || path.isAbsolute(relative)) throw new Error('Invalid project path')
+    const base = await realpath(root)
+    const target = await realpath(path.resolve(base, relative))
+    const contained = path.relative(base, target)
+    if (contained === '..' || contained.startsWith(`..${path.sep}`) || path.isAbsolute(contained)) throw new Error('File is outside the project')
+    return target
+  }
+  handle(IPC.files.list, async (root, relative) => {
+    const target = await projectTarget(root, relative)
+    const entries = await readdir(target, { withFileTypes: true })
+    return entries.filter((entry) => entry.name !== '.git').map((entry) => ({ name: entry.name, path: path.posix.join(relative as string, entry.name), directory: entry.isDirectory() })).sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name))
+  })
+  handle(IPC.files.read, async (root, relative) => {
+    const target = await projectTarget(root, relative)
+    if ((await stat(target)).size > 1024 * 1024) throw new Error('Preview is limited to files up to 1 MB.')
+    const content = await readFile(target, 'utf8')
+    if (content.includes('\0')) throw new Error('Binary files cannot be previewed.')
+    return content
+  })
+
   handle(IPC.app.pickFolder, async () => {
     const result = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Choose a project folder' })
     return result.canceled ? null : (result.filePaths[0] ?? null)
@@ -65,7 +100,7 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
 }
 
 export function unregisterIpc(): void {
-  for (const group of [IPC.browser, IPC.services, { a: IPC.app.pickFolder, b: IPC.app.openPath }]) {
+  for (const group of [IPC.browser, IPC.services, IPC.terminal, IPC.files, { a: IPC.app.pickFolder, b: IPC.app.openPath }]) {
     for (const channel of Object.values(group)) ipcMain.removeHandler(channel)
   }
 }

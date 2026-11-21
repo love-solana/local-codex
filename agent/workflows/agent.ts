@@ -61,7 +61,8 @@ export async function agentWorkflow(input: AgentRunInput): Promise<AgentRunOutpu
   }
 
   const agent = new WorkflowAgent({
-    model: new ProviderModel(input.providerId, input.modelId, input.providerKind),
+    model: new ProviderModel(input.providerId, input.modelId, input.providerKind, input.ctx.requestId, input.ctx.retryLimit),
+    maxRetries: 0,
     instructions: input.instructions,
     tools,
     stopWhen: isStepCount(input.maxSteps ?? 60)

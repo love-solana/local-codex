@@ -1,6 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect } from 'react'
+import { createPortal } from 'react-dom'
+import { useSidebarHost } from '@/components/layout/sidebar-host'
 import { useAui, useAuiState } from '@assistant-ui/react'
-import { Loader2, PanelLeft, RotateCw, SquarePen, TriangleAlert } from 'lucide-react'
+import { Loader2, PanelRightOpen, RotateCw, SquarePen, TriangleAlert } from 'lucide-react'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
@@ -11,27 +13,24 @@ import { ChatRuntimeProvider } from './runtime'
 import { ChatSidebar } from './sidebar'
 import { toolUIs } from './tool-ui'
 import { ProjectChangesSync } from '@/features/workspace/changes-sync'
+import { useWorkspace } from '@/features/workspace/store'
 
 const THREAD_COMPONENTS = { Welcome, ComposerExtra, ComposerHeader }
 
 function ChatHeader() {
+  const workspaceVisible = useWorkspace((s) => s.visible)
+  const toggleWorkspace = useWorkspace((s) => s.toggleVisible)
   const aui = useAui()
   const title = useAuiState((s) => s.threads.threadItems.find((t) => t.id === s.threads.mainThreadId)?.title)
-  const sidebarOpen = useChatPrefs((s) => s.sidebarOpen)
-  const toggleSidebar = useChatPrefs((s) => s.toggleSidebar)
   return (
-    <header className="drag flex h-10 shrink-0 items-center gap-1 border-b px-2">
-      <Hint label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'} side="bottom">
-        <Button variant="ghost" size="icon-sm" className="no-drag" onClick={() => toggleSidebar()} aria-label="Toggle sidebar">
-          <PanelLeft />
-        </Button>
-      </Hint>
+    <header className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
       <span className="truncate px-1 text-[13px] font-medium">{title || 'Chat'}</span>
       <Hint label="New chat" shortcut="Ctrl N" side="bottom">
         <Button variant="ghost" size="icon-sm" className="no-drag ml-auto" onClick={() => aui.threads().switchToNewThread()} aria-label="New chat">
           <SquarePen />
         </Button>
       </Hint>
+      {!workspaceVisible && <Hint label="Show workspace" side="bottom"><Button variant="ghost" size="icon-sm" className="no-drag" aria-label="Show workspace" onClick={() => toggleWorkspace(true)}><PanelRightOpen /></Button></Hint>}
     </header>
   )
 }
@@ -56,7 +55,10 @@ function ChatEffects() {
   useEffect(
     () =>
       window.desktop.onShortcut((shortcut) => {
-        if (shortcut === 'new-chat') aui.threads().switchToNewThread()
+        if (shortcut === 'new-chat') {
+          if (useWorkspace.getState().fullView) useWorkspace.getState().toggleFullView()
+          aui.threads().switchToNewThread()
+        }
       }),
     [aui]
   )
@@ -64,38 +66,18 @@ function ChatEffects() {
   return null
 }
 
-const NARROW_WIDTH = 640
-
 function ChatBody() {
+  const sidebarHost = useSidebarHost()
   const sidebarOpen = useChatPrefs((s) => s.sidebarOpen)
-  const toggleSidebar = useChatPrefs((s) => s.toggleSidebar)
-  const ref = useRef<HTMLDivElement>(null)
-  const [narrow, setNarrow] = useState(false)
-
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const observer = new ResizeObserver(([entry]) => setNarrow(entry.contentRect.width < NARROW_WIDTH))
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [])
-
-  useEffect(() => {
-    if (narrow) toggleSidebar(false)
-  }, [narrow, toggleSidebar])
 
   return (
-    <div ref={ref} className="relative flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 flex-1">
       <ChatEffects />
-      {sidebarOpen && !narrow && <ChatSidebar />}
-      {sidebarOpen && narrow && (
-        <>
-          <div className="absolute inset-0 z-20 bg-black/40" onClick={() => toggleSidebar(false)} />
-          <div className="absolute inset-y-0 left-0 z-30 shadow-2xl shadow-black/50" onClickCapture={(e) => (e.target as HTMLElement).closest('button[data-thread-link]') && toggleSidebar(false)}>
-            <ChatSidebar />
-          </div>
-        </>
-      )}
+      {sidebarOpen && sidebarHost && createPortal(<div className="h-full" onClickCapture={(event) => {
+        if (!(event.target as HTMLElement).closest('button[data-thread-link]')) return
+        if (window.matchMedia('(max-width: 900px)').matches) useChatPrefs.getState().toggleSidebar(false)
+        if (useWorkspace.getState().fullView) useWorkspace.getState().toggleFullView()
+      }}><ChatSidebar /></div>, sidebarHost)}
       <div className="flex min-w-0 flex-1 flex-col">
         <ChatHeader />
         <div className="min-h-0 flex-1">

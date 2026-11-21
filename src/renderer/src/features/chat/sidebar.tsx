@@ -58,6 +58,8 @@ function ThreadRow({ item, showProject }: { item: Item; showProject: boolean }) 
   const active = mainId === item.id
 
   const open = (): void => {
+    // Selecting the already active chat should preserve its project and draft.
+    if (active) return
     setProjectId(projectId)
     if (mode) setMode(mode)
     aui.threads().switchToThread(item.id)

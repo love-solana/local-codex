@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { FileChangeResult, ProjectChangesResponse } from '@shared/tool-results'
+import type { FileChangeResult, ProjectChangesResponse, ReviewScope } from '@shared/tool-results'
 import { useWorkspace } from './store'
 
 export interface ChangeEntry extends FileChangeResult { id: string }
@@ -7,6 +7,8 @@ export interface ChangeEntry extends FileChangeResult { id: string }
 interface ChangesStore {
   entries: ChangeEntry[]
   selectedId: string | null
+  scope: ReviewScope | 'snapshot'
+  setScope(scope: ReviewScope | 'snapshot'): void
   projectId: string | null
   projectPath: string | null
   loading: boolean
@@ -23,13 +25,15 @@ interface ChangesStore {
 export const useChanges = create<ChangesStore>((set, get) => ({
   entries: [],
   selectedId: null,
+  scope: 'last-turn',
+  setScope: (scope) => set({ scope, selectedId: null }),
   projectId: null,
   projectPath: null,
   loading: false,
   error: null,
   warning: null,
   selectProject(projectId) {
-    set({ projectId, projectPath: null, selectedId: null, loading: Boolean(projectId), error: null, warning: null })
+    set({ projectId, projectPath: null, selectedId: null, scope: 'last-turn', loading: Boolean(projectId), error: null, warning: null })
   },
   receive(projectId, response) {
     if (get().projectId !== projectId) return
@@ -50,7 +54,7 @@ export const useChanges = create<ChangesStore>((set, get) => ({
   select: (selectedId) => set({ selectedId }),
   open(id, result) {
     get().remember(id, result)
-    set({ selectedId: result.id ?? id, projectPath: result.projectPath })
+    set({ selectedId: result.id ?? id, projectPath: result.projectPath, scope: 'snapshot' })
     useWorkspace.getState().openTool('changes')
   },
 }))

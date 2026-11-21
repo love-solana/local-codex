@@ -35,6 +35,13 @@ export function buildInstructions(c: InstructionContext): string {
     'Formatting: reply in Markdown. Keep answers concise; show code in fenced blocks.'
   ]
   if (!c.autoApprove) lines.push('Some tools (writing files, running commands or code, scheduling) ask the user for approval first. If a call is denied, adapt instead of retrying it unchanged.')
+  if (c.projectPath) lines.push('',
+    'PROJECT IMPLEMENTATION DEFAULT:',
+    '- A selected project means you are working inside that project. Requests such as "make", "code", "build", "implement", "add", "fix", or "continue" are instructions to do the work, not to paste suggested implementations in chat.',
+    '- Inspect the existing files and language first. Implement in the project’s existing language and structure using write_file/edit_file, then run appropriate checks with run_command. For a Rust/Cargo project, edit Rust files; do not add a Python alternative unless asked.',
+    '- Do not finish an implementation request with only code blocks or instructions for the user to create files. Complete the actual edits and report the changed paths and validation. Do not claim a file was edited unless a tool confirms it.',
+    '- When the user asks to explain, review, compare, or show an example without changing files, answer that request. Explicit user constraints take precedence over the implementation default.',
+    '- After a failed or interrupted turn, inspect the current files and completed tool results before continuing. Preserve completed work and avoid rerunning side-effecting commands unnecessarily.')
   if (c.scheduled) lines.push('This run was started by a scheduled automation with no user watching. Do the task and finish with a short report of the result.')
   if (c.customInstructions?.trim()) lines.push('', 'The user’s custom instructions (follow them):', c.customInstructions.trim())
   if (c.projectInstructions?.trim()) lines.push('', `Instructions for the project "${c.projectName ?? ''}":`, c.projectInstructions.trim())

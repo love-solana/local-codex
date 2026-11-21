@@ -1,0 +1,36 @@
+import { useEffect, useState } from 'react'
+import { SidebarHost } from './sidebar-host'
+import { ActivityRail } from './activity-rail'
+import { SplitPane } from './split-pane'
+import { ChatPanel } from '@/features/chat/chat-panel'
+import { WorkspacePanel } from '@/features/workspace/workspace-panel'
+import { useWorkspace } from '@/features/workspace/store'
+import { useChatPrefs } from '@/features/chat/chat-store'
+import { useOverlay } from '@/features/workspace/use-overlay'
+
+export function WorkspaceLayout({ storageKey = 'layout:split', defaultRatio = 0.46 }: { storageKey?: string; defaultRatio?: number }) {
+  const [sidebarHost, setSidebarHost] = useState<HTMLDivElement | null>(null)
+  const visible = useWorkspace((s) => s.visible)
+  const fullView = useWorkspace((s) => s.fullView)
+  const sidebarOpen = useChatPrefs((s) => s.sidebarOpen)
+  const toggleSidebar = useChatPrefs((s) => s.toggleSidebar)
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches)
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 900px)')
+    const update = () => setNarrow(query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  }, [])
+  useOverlay(narrow && sidebarOpen)
+  return <SidebarHost.Provider value={sidebarHost}>
+    <div className="flex h-full min-h-0 flex-col">
+    <header aria-label="Window title bar" data-slot="window-titlebar" className="drag titlebar-inset-right h-8 shrink-0 border-b bg-background" />
+    <div className="relative flex min-h-0 min-w-0 flex-1" data-slot="workspace-layout">
+      <ActivityRail />
+      {narrow && sidebarOpen && <button aria-label="Dismiss chat sidebar" className="absolute inset-y-0 right-0 left-12 z-20 bg-black/40" onClick={() => toggleSidebar(false)} />}
+      <div ref={setSidebarHost} className="z-30 shrink-0 max-[900px]:absolute max-[900px]:inset-y-0 max-[900px]:left-12 max-[900px]:shadow-2xl" data-slot="chat-sidebar-host" />
+      <SplitPane storageKey={storageKey} defaultRatio={defaultRatio} rightHidden={!visible} leftHidden={visible && fullView} left={<ChatPanel />} right={<WorkspacePanel />} />
+    </div>
+    </div>
+  </SidebarHost.Provider>
+}

@@ -21,6 +21,11 @@ import { registerModelResolver } from './lib/model-resolver'
 import { createLanguageModel, listModels, resolveModel, type ModelInfo } from './lib/providers'
 import type { ToolContext } from './lib/tool-defs'
 import { projectChanges } from './lib/project-changes'
+import { gitReviewInfo, readGitReview } from './lib/git-review'
+import { aggregateChanges, lastTurnChanges } from '../../src/shared/review'
+import type { ReviewScope } from '../../src/shared/tool-results'
+import { chatErrorText, classifyChatError } from '../../src/shared/chat-errors'
+import { recoveryState } from './lib/model-recovery'
 
 registerModelResolver()
 
@@ -41,9 +46,9 @@ app.use(
 )
 
 app.onError((err, c) => {
-  const status = err instanceof BackendError ? err.status : 500
+  const status = err instanceof BackendError ? err.status : classifyChatError(err).status ?? 500
   console.error('[agent]', err)
-  return c.json({ error: err.message }, status as 500)
+  return c.json({ error: chatErrorText(err) }, status as 500)
 })
 
 app.get('/health', (c) => c.json({ ok: true, service: 'ebb-agent' }))
@@ -115,6 +120,17 @@ app.get('/api/projects/:id/changes', async (c) => {
   return c.json(await projectChanges.scan({ projectId: project.id, projectPath: project.path }, after))
 })
 
+app.get('/api/projects/:id/review', async (c) => {
+  const project = await getProject(c.req.param('id'))
+  const scope = c.req.query('scope') ?? 'last-turn'
+  if (!['last-turn', 'history', 'uncommitted', 'unstaged', 'staged', 'committed', 'branch'].includes(scope)) return c.json({ error: 'Invalid review scope' }, 400)
+  if (scope === 'history' || scope === 'last-turn') {
+    const [tracked, git] = await Promise.all([projectChanges.scan({ projectPath: project.path }), gitReviewInfo(project.path)])
+    return c.json({ entries: scope === 'last-turn' ? lastTurnChanges(tracked.entries) : aggregateChanges(tracked.entries), git, warning: tracked.warning })
+  }
+  return c.json(await readGitReview(project.path, scope as ReviewScope, c.req.query('commit')))
+})
+
 interface ChatBody {
   id?: string
   messages: UIMessage[]
@@ -124,6 +140,8 @@ interface ChatBody {
   modelId?: string
   projectId?: string | null
   autoApprove?: boolean
+  requestId?: string
+  metadata?: { custom?: { manualRetry?: boolean } }
 }
 
 async function chatContext(body: ChatBody) {
@@ -136,6 +154,9 @@ async function chatContext(body: ChatBody) {
     projectId: project?.id ?? null,
     projectPath: project?.path ?? null,
     threadId: body.threadId ?? body.id ?? null,
+    turnId: body.messages.findLast((message) => message.role === 'user')?.id ?? null,
+    requestId: body.requestId?.slice(0, 100) ?? null,
+    retryLimit: body.metadata?.custom?.manualRetry === true ? 0 : 5,
     providerId: selection.provider.id,
     modelId: selection.modelId
   }
@@ -202,6 +223,7 @@ app.post('/api/chat', async (c) => {
     agent,
     uiMessages: messages,
     abortSignal: c.req.raw.signal,
+    onError: chatErrorText,
     messageMetadata: ({ part }) => {
       if (part.type === 'start') return metadata
       if (part.type === 'finish') return { ...metadata, usage: part.totalUsage }
@@ -209,6 +231,8 @@ app.post('/api/chat', async (c) => {
     }
   })
 })
+
+app.get('/api/chat/recovery/:id', (c) => c.json(recoveryState(c.req.param('id')) ?? null))
 
 /** Reconnect to a durable agent run's stream (resumable streaming). */
 app.get('/api/chat/:runId/stream', async (c) => {

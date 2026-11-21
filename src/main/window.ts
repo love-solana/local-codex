@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { BrowserWindow, shell } from 'electron'
 
-export const TITLEBAR_HEIGHT = 40
+export const TITLEBAR_HEIGHT = 32
 const BACKGROUND = '#131313'
 
 export function createMainWindow(): BrowserWindow {

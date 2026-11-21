@@ -1,6 +1,6 @@
 import { useState, type ComponentType } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
-import { Bot, Check, ChevronDown, FolderOpen, FolderPlus, Laptop, MessageSquare, Settings2, ShieldCheck, Sparkles, SquareTerminal } from 'lucide-react'
+import { Bot, Check, ChevronDown, FolderOpen, FolderPlus, Hand, Laptop, MessageSquare, Settings2, ShieldCheck, Sparkles, SquareTerminal } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -107,20 +107,24 @@ function ModelPicker() {
 }
 
 function ApproveToggle() {
+  const [open, setOpen] = useOverlayMenu()
   const autoApprove = useChatPrefs((s) => s.autoApprove)
   const setAutoApprove = useChatPrefs((s) => s.setAutoApprove)
+  const label = autoApprove ? 'Approve for me' : 'Ask for approval'
   return (
-    <Hint label={autoApprove ? 'Risky tools run without asking' : 'Ask before writing files, running commands or code'}>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={() => setAutoApprove(!autoApprove)}
-        className={cn(autoApprove && 'text-emerald-400 hover:text-emerald-300')}
-      >
-        <ShieldCheck /> <span className="hidden @[440px]:inline">Approve for me</span>
-      </Button>
-    </Hint>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="sm" aria-label="Action approval settings" className="text-muted-foreground" />}>
+        {autoApprove ? <ShieldCheck /> : <Hand />} <span className="hidden @[440px]:inline">{label}</span><ChevronDown className="size-3" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-80 max-w-[calc(100vw-2rem)]">
+        <DropdownMenuLabel>How should actions be approved?</DropdownMenuLabel>
+        {[{ value: false, title: 'Ask for approval', description: 'Ask before file edits, commands, code execution, and scheduled tasks.', icon: Hand }, { value: true, title: 'Approve for me', description: 'Run actions without individual approval prompts.', icon: ShieldCheck }].map(({ value, title, description, icon: Icon }) => (
+          <DropdownMenuItem key={title} aria-label={title} onClick={() => setAutoApprove(value)} className="h-auto items-start py-2">
+            <Icon className="mt-0.5 shrink-0" /><div className="min-w-0 flex-1"><div>{title}</div><p className="mt-0.5 text-xs leading-4 text-muted-foreground">{description}</p></div>{autoApprove === value && <Check aria-label="Selected" className="mt-0.5 shrink-0" />}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }
 

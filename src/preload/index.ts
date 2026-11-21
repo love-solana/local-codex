@@ -8,6 +8,7 @@ import {
   type Shortcut,
   type Viewport
 } from '@shared/ipc'
+import type { TerminalSession, TerminalShell, TerminalEvent, ProjectFile } from '@shared/ipc'
 
 function subscribe<T>(channel: string, callback: (payload: T) => void): () => void {
   const listener = (_event: IpcRendererEvent, payload: T): void => callback(payload)
@@ -16,6 +17,17 @@ function subscribe<T>(channel: string, callback: (payload: T) => void): () => vo
 }
 
 const api = {
+  terminal: {
+    create: (cwd?: string, shell?: TerminalShell): Promise<TerminalSession> => ipcRenderer.invoke(IPC.terminal.create, cwd, shell),
+    write: (id: string, data: string): Promise<void> => ipcRenderer.invoke(IPC.terminal.write, id, data),
+    resize: (id: string, cols: number, rows: number): Promise<void> => ipcRenderer.invoke(IPC.terminal.resize, id, cols, rows),
+    close: (id: string): Promise<void> => ipcRenderer.invoke(IPC.terminal.close, id),
+    onEvent: (callback: (event: TerminalEvent) => void) => subscribe(IPC.terminal.event, callback)
+  },
+  files: {
+    list: (root: string, relative: string): Promise<ProjectFile[]> => ipcRenderer.invoke(IPC.files.list, root, relative),
+    read: (root: string, relative: string): Promise<string> => ipcRenderer.invoke(IPC.files.read, root, relative)
+  },
   platform: process.platform,
   browser: {
     create: (input?: string): Promise<string> => ipcRenderer.invoke(IPC.browser.create, input),

@@ -13,6 +13,7 @@ import { createAssistantStream } from 'assistant-stream'
 import { agentApi, backendApi } from '@/lib/services'
 import type { ThreadRecord } from '@/lib/types'
 import { useChatPrefs } from './chat-store'
+import { recoveryFetch } from './recovery'
 
 interface StoredMessage {
   id: string
@@ -135,9 +136,11 @@ export function ChatRuntimeProvider({ agentUrl, token, children }: { agentUrl: s
       new AssistantChatTransport({
         api: `${agentUrl}/api/chat`,
         headers: () => ({ Authorization: `Bearer ${token}` }),
+        fetch: recoveryFetch(agentUrl, token),
         body: () => {
           const prefs = useChatPrefs.getState()
           return {
+            requestId: crypto.randomUUID(),
             mode: prefs.mode,
             providerId: prefs.model?.providerId,
             modelId: prefs.model?.modelId,

@@ -3,6 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const { createRequire } = require('node:module')
+const { execFileSync } = require('node:child_process')
 const { test, after } = require('node:test')
 const ts = require('typescript')
 const journalDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ebb-journal-tests-'))
@@ -36,6 +37,10 @@ const { toolNamesFor, TOOL_DEFS } = loadTs('agent/src/lib/tool-defs.ts')
 const { runTool } = loadTs('agent/src/lib/tool-impl.ts')
 const { summarizeToolActivities } = loadTs('src/renderer/src/features/chat/tool-summary.ts')
 const { ProjectChangeTracker } = loadTs('agent/src/lib/project-changes.ts')
+const { readGitReview } = loadTs('agent/src/lib/git-review.ts')
+const { aggregateChanges, lastTurnChanges } = loadTs('src/shared/review.ts')
+const { recoveringModel, recoveryState } = loadTs('agent/src/lib/model-recovery.ts')
+const { classifyChatError } = loadTs('src/shared/chat-errors.ts')
 
 test('shell is available in chat and agent with a project, and still requires approval', () => {
   for (const mode of ['chat', 'agent']) {
@@ -188,4 +193,104 @@ test('real shell writes attach saved change records to their output', async () =
     assert.equal(result.changes[0].source, 'run_command')
     assert.equal(fs.existsSync(path.join(root, '.git')), false)
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+test('review combines repeated edits in a turn while preserving first-before and final-after', () => {
+  const changes = [
+    { ...fileChangeResult('src/a.ts', 'root', 'one\n', 'two\n', false), id: '1', turnId: 'turn1' },
+    { ...fileChangeResult('src/a.ts', 'root', 'two\n', 'three\n', false), id: '2', turnId: 'turn1' },
+  ]
+  const result = lastTurnChanges(changes)
+  assert.equal(result.length, 1)
+  assert.equal(result[0].added, 1)
+  assert.equal(result[0].removed, 1)
+  assert.equal(result[0].lines.find((line) => line.type === 'added').text, 'three')
+  assert.equal(result[0].lines.find((line) => line.type === 'removed').text, 'one')
+  assert.equal(aggregateChanges([...changes, { ...fileChangeResult('src/a.ts', 'root', 'three\n', 'one\n', false), id: '3' }]).length, 0)
+})
+
+test('Git review reads staged, unstaged, untracked, committed and branch changes without modifying Git state', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ebb-git-review-'))
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { windowsHide: true, encoding: 'utf8' }).trim()
+  try {
+    git('init', '-q'); git('config', 'user.name', 'Test'); git('config', 'user.email', 'test@example.invalid')
+    fs.mkdirSync(path.join(root, 'src'))
+    fs.writeFileSync(path.join(root, 'src/a file.ts'), 'initial\n')
+    git('add', '.'); git('commit', '-qm', 'initial')
+    const first = git('rev-parse', 'HEAD')
+    const committed = await readGitReview(root, 'committed', first)
+    assert.equal(committed.entries[0].operation, 'created')
+    fs.writeFileSync(path.join(root, 'src/a file.ts'), 'staged\n')
+    git('add', '.')
+    fs.writeFileSync(path.join(root, 'src/a file.ts'), 'unstaged\n')
+    fs.writeFileSync(path.join(root, 'new.py'), 'untracked\n')
+    const statusBefore = git('status', '--porcelain')
+    const staged = await readGitReview(root, 'staged')
+    assert.equal(staged.entries[0].lines.find((line) => line.type === 'added').text, 'staged')
+    const unstaged = await readGitReview(root, 'unstaged')
+    assert.equal(unstaged.entries[0].lines.find((line) => line.type === 'removed').text, 'staged')
+    assert.equal(unstaged.entries.length, 1)
+    const uncommitted = await readGitReview(root, 'uncommitted')
+    assert.equal(uncommitted.entries.length, 2)
+    assert.equal(uncommitted.entries.find((entry) => entry.path === 'new.py').operation, 'created')
+    assert.equal((await readGitReview(path.join(root, 'src'), 'unstaged')).entries[0].path, 'a file.ts')
+    assert.equal(git('status', '--porcelain'), statusBefore)
+    git('update-ref', 'refs/remotes/origin/main', first); git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+    git('add', '.'); git('commit', '-qm', 'second')
+    assert.equal((await readGitReview(root, 'branch')).entries.length, 2)
+    assert.match((await readGitReview(root, 'committed', '--bad-ref')).warning, /Select an existing/)
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+const fakeModel = (overrides) => ({ specificationVersion: 'v4', provider: 'test', modelId: 'test', supportedUrls: {}, ...overrides })
+const consume = async (stream) => { const output = []; const reader = stream.getReader(); for (;;) { const item = await reader.read(); if (item.done) return output; output.push(item.value) } }
+test('model recovery retries temporary failures, stops at five retries, and does not retry authentication', async () => {
+  let calls = 0
+  const transient = Object.assign(new Error('Service unavailable'), { statusCode: 503 })
+  const model = recoveringModel(fakeModel({ doGenerate: async () => { if (++calls < 3) throw transient; return { content: [] } } }), 'recovery-success', { delays: [0, 0, 0, 0, 0] })
+  await model.doGenerate({})
+  assert.equal(calls, 3)
+  assert.equal(recoveryState('recovery-success').phase, 'complete')
+  calls = 0
+  const exhausted = recoveringModel(fakeModel({ doGenerate: async () => { calls++; throw transient } }), 'recovery-exhausted', { delays: [0, 0, 0, 0, 0] })
+  await assert.rejects(exhausted.doGenerate({}), /unavailable/)
+  assert.equal(calls, 6)
+  assert.equal(recoveryState('recovery-exhausted').attempt, 5)
+  calls = 0
+  const auth = recoveringModel(fakeModel({ doGenerate: async () => { calls++; throw Object.assign(new Error('Invalid key'), { statusCode: 401 }) } }), 'recovery-auth')
+  await assert.rejects(auth.doGenerate({}), /Invalid key/)
+  assert.equal(calls, 1)
+  calls = 0
+  const manual = recoveringModel(fakeModel({ doGenerate: async () => { calls++; throw transient } }), 'manual-retry', { maxRetries: 0 })
+  await assert.rejects(manual.doGenerate({}), /unavailable/)
+  assert.equal(calls, 1)
+  assert.equal(recoveryState('manual-retry').maxRetries, 0)
+})
+test('stream recovery retries before output but never replays partial progress', async () => {
+  let calls = 0
+  const error = Object.assign(new Error('Provider error'), { statusCode: 503 })
+  const model = recoveringModel(fakeModel({ doStream: async () => ({ stream: new ReadableStream({ start(controller) { calls++; if (calls === 1) controller.enqueue({ type: 'error', error }); else controller.enqueue({ type: 'finish', finishReason: 'stop', usage: {} }); controller.close() } }) }) }), 'stream-retry', { delays: [0] })
+  await consume((await model.doStream({})).stream)
+  assert.equal(calls, 2)
+  calls = 0
+  const partial = recoveringModel(fakeModel({ doStream: async () => ({ stream: new ReadableStream({ start(controller) { calls++; controller.enqueue({ type: 'text-delta', delta: 'progress', id: 'text' }); controller.enqueue({ type: 'error', error }); controller.close() } }) }) }), 'stream-partial', { delays: [0] })
+  await assert.rejects(consume((await partial.doStream({})).stream), /Provider error/)
+  assert.equal(calls, 1)
+  assert.equal(recoveryState('stream-partial').partial, true)
+  assert.equal(classifyChatError({ statusCode: 429, message: 'insufficient_quota' }).retryable, false)
+  assert.equal(classifyChatError({ statusCode: 400, message: 'context length exceeded' }).category, 'context')
+  assert.ok(!classifyChatError(new Error('Bearer sk-secret-token')).message.includes('sk-secret'))
+})
+
+test('model timeouts and cancellation stop cleanly and preserve the retry limit', async () => {
+  const timeoutModel = fakeModel({ doGenerate: async (params) => new Promise((_, reject) => params.abortSignal.addEventListener('abort', () => reject(params.abortSignal.reason), { once: true })) })
+  const model = recoveringModel(timeoutModel, 'timeout-check', { timeoutMs: 5, delays: [0, 0, 0, 0, 0] })
+  await assert.rejects(model.doGenerate({}), /timeout/i)
+  assert.equal(recoveryState('timeout-check').failure.category, 'timeout')
+  assert.equal(recoveryState('timeout-check').attempt, 5)
+  const controller = new AbortController()
+  const pending = recoveringModel(timeoutModel, 'cancel-check', { timeoutMs: 2000 }).doGenerate({ abortSignal: controller.signal })
+  controller.abort(new DOMException('Cancelled', 'AbortError'))
+  await assert.rejects(pending, /Cancelled/)
+  assert.equal(recoveryState('cancel-check').phase, 'cancelled')
 })

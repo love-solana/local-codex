@@ -160,3 +160,19 @@
 @custom-variant data-open (&:where([data-state="open"], [data-open]:not([data-open="false"])));
 
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
+
+/* GitHub-style diff surfaces keep source text neutral and use quiet backgrounds. */
+.diff-added { background: #dafbe1; }
+.diff-removed { background: #ffebe9; }
+.diff-added .diff-gutter { background: #aceebb; color: #1a7f37; }
+.diff-removed .diff-gutter { background: #ffc1ba; color: #cf222e; }
+.diff-added .diff-word { background: #aceebb; }
+.diff-removed .diff-word { background: #ffc1ba; }
+.diff-gap { background: #f0f2f5; }
+.dark .diff-added { background: #182c20; }
+.dark .diff-removed { background: #38201f; }
+.dark .diff-added .diff-gutter { background: #1d3827; color: #7ee787; }
+.dark .diff-removed .diff-gutter { background: #482523; color: #ffa198; }
+.dark .diff-added .diff-word { background: #2ea04355; }
+.dark .diff-removed .diff-word { background: #f8514955; }
+.dark .diff-gap { background: #292c30; }

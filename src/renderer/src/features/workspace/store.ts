@@ -1,15 +1,22 @@
 import { create } from 'zustand'
 import type { BrowserState, BrowserTabState } from '@shared/ipc'
+import { useChatData, useChatPrefs } from '@/features/chat/chat-store'
 
 export type ToolKind = 'files' | 'terminal' | 'changes'
-export type WorkspaceTabKind = 'browser' | ToolKind
+export type WorkspaceTabKind = 'launcher' | 'browser' | ToolKind
 
 export interface WorkspaceTab {
   id: string
   kind: WorkspaceTabKind
+  projectPath?: string
+  projectName?: string
 }
 
 interface WorkspaceStore {
+  visible: boolean
+  toggleVisible(visible?: boolean): void
+  fullView: boolean
+  toggleFullView(): void
   tabs: WorkspaceTab[]
   activeId: string | null
   browser: BrowserState
@@ -20,6 +27,8 @@ interface WorkspaceStore {
 
   applyBrowserState(state: BrowserState): void
   newTab(input?: string): Promise<void>
+  openBrowser(input?: string, replaceId?: string): Promise<void>
+  recentUrls: { url: string; title: string }[]
   openTool(kind: ToolKind, replaceId?: string): void
   activate(id: string | null): void
   closeTab(id: string): void
@@ -30,8 +39,18 @@ interface WorkspaceStore {
 
 const api = () => window.desktop.browser
 let toolCounter = 0
+const savedRecents = (): { url: string; title: string }[] => {
+  try { const entries = JSON.parse(localStorage.getItem('browser:recents') || '[]'); return Array.isArray(entries) ? entries.filter((entry) => typeof entry.url === 'string' && /^https?:/.test(entry.url) && typeof entry.title === 'string').slice(0, 12) : [] } catch { return [] }
+}
 
 export const useWorkspace = create<WorkspaceStore>((set, get) => ({
+  visible: true,
+  toggleVisible: (visible) => set((state) => {
+    const next = visible ?? !state.visible
+    return { visible: next, fullView: next ? state.fullView : false }
+  }),
+  fullView: false,
+  toggleFullView: () => set((state) => ({ visible: true, fullView: !state.fullView })),
   tabs: [],
   activeId: null,
   browser: { tabs: [], activeId: null },
@@ -39,6 +58,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   freezing: false,
   snapshot: null,
   addressFocusToken: 0,
+  recentUrls: savedRecents(),
 
   applyBrowserState(state) {
     const prev = get()
@@ -52,24 +72,45 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
     if (state.activeId && state.activeId !== prev.browser.activeId) activeId = state.activeId
     if (activeId && !tabs.some((t) => t.id === activeId)) activeId = tabs.at(-1)?.id ?? null
 
-    set({ browser: state, tabs, activeId })
+    const recentUrls = [...prev.recentUrls]
+    for (const tab of state.tabs) {
+      if (!/^https?:/.test(tab.url) || tab.loading || tab.error) continue
+      if (prev.browser.tabs.some((old) => old.id === tab.id && old.url === tab.url && old.title === tab.title && !old.loading)) continue
+      const existing = recentUrls.findIndex((entry) => entry.url === tab.url)
+      if (existing >= 0) recentUrls.splice(existing, 1)
+      recentUrls.unshift({ url: tab.url, title: tab.title || tab.url })
+    }
+    recentUrls.splice(12)
+    try { localStorage.setItem('browser:recents', JSON.stringify(recentUrls)) } catch { /* Keep in-memory history. */ }
+    set({ browser: state, tabs, activeId, recentUrls })
   },
 
   async newTab(input) {
+    if (input) return get().openBrowser(input)
+    const id = `launcher-${++toolCounter}`
+    set((state) => ({ visible: true, tabs: [...state.tabs, { id, kind: 'launcher' }], activeId: id }))
+    await api().activate(null)
+  },
+
+  async openBrowser(input, replaceId) {
+    set({ visible: true })
     const id = await api().create(input)
+    get().applyBrowserState(await api().getState())
+    if (replaceId) set((state) => ({ tabs: state.tabs.filter((tab) => tab.id !== replaceId) }))
     get().activate(id)
     get().focusAddress()
   },
 
   openTool(kind, replaceId) {
-    const existing = !replaceId && get().tabs.find((t) => t.kind === kind)
+    set({ visible: true })
+    const project = useChatData.getState().projects.find((item) => item.id === useChatPrefs.getState().projectId)
+    const existing = !replaceId && get().tabs.find((t) => t.kind === kind && (kind !== 'terminal' || t.projectPath === project?.path))
     if (existing) { get().activate(existing.id); return }
     const id = `${kind}-${++toolCounter}`
     const { tabs } = get()
     const replaced = replaceId ? tabs.find((t) => t.id === replaceId) : undefined
-    const next = replaced
-      ? tabs.map((t) => (t.id === replaceId ? { id, kind } : t))
-      : [...tabs, { id, kind }]
+    const tab = { id, kind, ...(kind === 'terminal' ? { projectPath: project?.path, projectName: project?.name } : {}) }
+    const next = replaced ? tabs.map((t) => (t.id === replaceId ? tab : t)) : [...tabs, tab]
     set({ tabs: next })
     if (replaced?.kind === 'browser') api().close(replaced.id)
     get().activate(id)

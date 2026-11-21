@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { ServiceName, ServicesState } from '@shared/ipc'
+import { classifyChatError } from '@shared/chat-errors'
 
 interface ServicesStore {
   state: ServicesState | null
@@ -54,7 +55,10 @@ async function request<T>(base: 'backendUrl' | 'agentUrl', path: string, init: {
   })
   const text = await res.text()
   const data = text ? JSON.parse(text) : null
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`)
+  if (!res.ok) {
+    const failure = classifyChatError(typeof data?.error === 'string' ? data.error : { status: res.status, message: data?.error?.message ?? `Request failed (${res.status})` })
+    throw new ApiError(res.status, failure.message)
+  }
   return data as T
 }
 

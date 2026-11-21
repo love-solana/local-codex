@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Clock, FolderGit2, History, House, Plug, Settings } from 'lucide-react'
+import { Clock, FolderGit2, History, House, PanelLeft, Plug, Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
 import { useChatData, useChatPrefs } from '@/features/chat/chat-store'
@@ -30,7 +30,9 @@ export function ActivityRail() {
 
   return (
     <nav className="flex h-full w-12 shrink-0 flex-col items-center border-r bg-background">
-      <div className="drag h-10 w-full shrink-0" />
+      <div className="drag flex h-10 w-full shrink-0 items-center justify-center">
+        <Hint label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'} side="right"><Button variant="ghost" size="icon-sm" className="no-drag" aria-label="Toggle chat sidebar" aria-pressed={sidebarOpen} onClick={() => toggleSidebar()}><PanelLeft /></Button></Hint>
+      </div>
       <div className="flex flex-col items-center gap-1">
         {items.map(({ id, label, icon: Icon, run, active }) => (
           <Hint key={id} label={label} side="right">

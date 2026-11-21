@@ -3,6 +3,7 @@ import { mcpToolSet } from './mcp'
 import { createLanguageModel, type ModelSelection } from './providers'
 import { TOOL_DEFS, toolNamesFor, type ToolContext, type ToolDef } from './tool-defs'
 import { runTool, type ImageResult } from './tool-impl'
+import { recoveringModel } from './model-recovery'
 
 function isImage(value: unknown): value is ImageResult {
   return typeof value === 'object' && value !== null && (value as ImageResult).kind === 'image'
@@ -54,7 +55,8 @@ export async function createChatAgent(options: {
   Object.assign(tools, mcp.tools)
 
   return new ToolLoopAgent({
-    model: createLanguageModel(selection.provider, selection.modelId),
+    model: recoveringModel(createLanguageModel(selection.provider, selection.modelId), ctx.requestId, { maxRetries: ctx.retryLimit }),
+    maxRetries: 0,
     instructions: options.instructions,
     tools,
     toolApproval: approvalPolicy(tools, autoApprove),

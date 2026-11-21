@@ -156,6 +156,9 @@ export interface ToolContext {
   projectId?: string | null
   projectPath?: string | null
   threadId?: string | null
+  turnId?: string | null
+  requestId?: string | null
+  retryLimit?: number
   providerId?: string | null
   modelId?: string | null
 }

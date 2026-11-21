@@ -9,9 +9,11 @@ interface SplitPaneProps {
   defaultRatio?: number
   minLeft?: number
   minRight?: number
+  rightHidden?: boolean
+  leftHidden?: boolean
 }
 
-export function SplitPane({ left, right, storageKey, defaultRatio = 0.5, minLeft = 340, minRight = 420 }: SplitPaneProps) {
+export function SplitPane({ left, right, storageKey, defaultRatio = 0.5, minLeft = 340, minRight = 420, rightHidden = false, leftHidden = false }: SplitPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const [ratio, setRatio] = useState(() => {
     const saved = Number(localStorage.getItem(storageKey))
@@ -49,7 +51,7 @@ export function SplitPane({ left, right, storageKey, defaultRatio = 0.5, minLeft
 
   return (
     <div ref={containerRef} className={cn('flex h-full min-w-0 flex-1', dragging && 'cursor-col-resize select-none')}>
-      <div className="h-full min-w-0" style={{ width: `${ratio * 100}%`, minWidth: minLeft }}>
+      <div data-slot="chat-pane" className={cn('h-full min-w-0', leftHidden && 'hidden')} style={{ width: rightHidden ? '100%' : `${ratio * 100}%`, minWidth: minLeft }}>
         {left}
       </div>
       <div
@@ -60,7 +62,7 @@ export function SplitPane({ left, right, storageKey, defaultRatio = 0.5, minLeft
           setRatio(defaultRatio)
           localStorage.setItem(storageKey, String(defaultRatio))
         }}
-        className="group relative z-10 w-px shrink-0 cursor-col-resize bg-border"
+        className={cn('group relative z-10 w-px shrink-0 cursor-col-resize bg-border', (rightHidden || leftHidden) && 'hidden')}
       >
         <div
           className={cn(
@@ -69,7 +71,7 @@ export function SplitPane({ left, right, storageKey, defaultRatio = 0.5, minLeft
           )}
         />
       </div>
-      <div className="h-full min-w-0 flex-1" style={{ minWidth: minRight }}>
+      <div className={cn('h-full min-w-0 flex-1', rightHidden && 'hidden')} style={{ minWidth: minRight }}>
         {right}
       </div>
     </div>

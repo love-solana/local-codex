@@ -2,7 +2,7 @@ import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
-import type { LanguageModel } from 'ai'
+import type { LanguageModelV4 } from '@ai-sdk/provider'
 import { getProvider, getSettings, listProviders, type ProviderKind, type ProviderRecord } from './backend'
 
 export const DEFAULT_BASE_URLS: Record<ProviderKind, string> = {
@@ -38,7 +38,7 @@ function baseUrl(p: ProviderConfig): string {
   return url
 }
 
-export function createLanguageModel(p: ProviderConfig, modelId: string): Exclude<LanguageModel, string> {
+export function createLanguageModel(p: ProviderConfig, modelId: string): LanguageModelV4 {
   const apiKey = p.api_key || undefined
   const baseURL = baseUrl(p)
   switch (p.kind) {

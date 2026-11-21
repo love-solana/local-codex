@@ -112,7 +112,7 @@ export class ProjectChangeTracker {
         if (before?.text === next?.text) continue
         const change = fileChangeResult(rel, root, before?.text ?? '', next?.text ?? '', !before)
         if (!next) change.operation = 'deleted'
-        Object.assign(change, { id: randomUUID(), sequence: ++journal.cursor, createdAt: new Date().toISOString(), source, threadId: ctx.threadId ?? null })
+        Object.assign(change, { id: randomUUID(), sequence: ++journal.cursor, createdAt: new Date().toISOString(), source, threadId: ctx.threadId ?? null, turnId: ctx.turnId ?? null })
         journal.entries.push(change)
         changed = true
       }

@@ -34,6 +34,21 @@ export interface FileChangeResult {
   createdAt?: string
   source?: string
   threadId?: string | null
+  turnId?: string | null
+}
+
+export type ReviewScope = 'last-turn' | 'history' | 'uncommitted' | 'unstaged' | 'staged' | 'committed' | 'branch'
+export interface GitReviewInfo {
+  available: boolean
+  branch?: string
+  base?: string
+  commits: { id: string; title: string }[]
+  reason?: string
+}
+export interface ReviewResponse {
+  entries: FileChangeResult[]
+  git: GitReviewInfo
+  warning?: string
 }
 
 export interface ProjectChangesResponse {

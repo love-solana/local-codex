@@ -1,10 +1,11 @@
-import { Folder, GitCompare, Globe, LoaderCircle, Plus, SquareTerminal, X } from 'lucide-react'
+import { Folder, GitCompare, Globe, LoaderCircle, Maximize2, Minimize2, PanelRightClose, Plus, SquareTerminal, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useWorkspace, type WorkspaceTab } from './store'
 
 const TOOL_META = {
+  launcher: { title: 'New tab', icon: Plus },
   files: { title: 'Files', icon: Folder },
   terminal: { title: 'Terminal', icon: SquareTerminal },
   changes: { title: 'Changes', icon: GitCompare }
@@ -18,7 +19,7 @@ function TabLabel({ tab }: { tab: WorkspaceTab }) {
     return (
       <>
         <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate">{title}</span>
+        <span className="truncate" title={tab.projectPath}>{tab.kind === 'terminal' && tab.projectName ? `Terminal · ${tab.projectName}` : title}</span>
       </>
     )
   }
@@ -32,7 +33,7 @@ function TabLabel({ tab }: { tab: WorkspaceTab }) {
       ) : (
         <Globe className="size-3.5 shrink-0 text-muted-foreground" />
       )}
-      <span className="truncate">{browserTab?.title || 'New tab'}</span>
+      <span className="truncate">{browserTab?.url ? browserTab.title || 'Browser' : 'Browser'}</span>
     </>
   )
 }
@@ -43,9 +44,12 @@ export function TabStrip() {
   const activate = useWorkspace((s) => s.activate)
   const closeTab = useWorkspace((s) => s.closeTab)
   const newTab = useWorkspace((s) => s.newTab)
+  const toggleVisible = useWorkspace((s) => s.toggleVisible)
+  const fullView = useWorkspace((s) => s.fullView)
+  const toggleFullView = useWorkspace((s) => s.toggleFullView)
 
   return (
-    <div className="drag titlebar-inset-right flex h-10 shrink-0 items-center gap-1 border-b bg-background pl-2">
+    <div data-slot="workspace-tabs-header" className="flex h-10 shrink-0 items-center gap-1 border-b bg-background pl-2">
       <div className="no-drag flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         {tabs.map((tab) => {
           const active = tab.id === activeId
@@ -85,6 +89,10 @@ export function TabStrip() {
           <Plus />
         </Button>
       </Hint>
+      <div className="no-drag ml-auto flex shrink-0 items-center gap-1 pr-2">
+        <Hint label={fullView ? 'Exit full view' : 'Enter full view'} side="bottom"><Button variant="ghost" size={fullView ? 'sm' : 'icon-sm'} aria-label={fullView ? 'Exit full view' : 'Enter full view'} aria-pressed={fullView} onClick={toggleFullView}>{fullView ? <Minimize2 /> : <Maximize2 />}{fullView && <span>Exit full view</span>}</Button></Hint>
+        <Hint label="Hide workspace" side="bottom"><Button variant="ghost" size="icon-sm" aria-label="Hide workspace" onClick={() => toggleVisible(false)}><PanelRightClose /></Button></Hint>
+      </div>
     </div>
   )
 }

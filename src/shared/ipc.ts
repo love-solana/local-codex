@@ -1,4 +1,8 @@
 export const IPC = {
+  terminal: {
+    create: 'terminal:create', write: 'terminal:write', resize: 'terminal:resize', close: 'terminal:close', event: 'terminal:event'
+  },
+  files: { list: 'files:list', read: 'files:read' },
   browser: {
     create: 'browser:create',
     close: 'browser:close',
@@ -25,6 +29,11 @@ export const IPC = {
     logs: 'services:logs'
   }
 } as const
+
+export type TerminalShell = 'powershell' | 'cmd' | 'sh'
+export interface TerminalSession { id: string; cwd: string; shell: string }
+export type TerminalEvent = { id: string; data: string } | { id: string; exitCode: number }
+export interface ProjectFile { name: string; path: string; directory: boolean }
 
 export type ServiceName = 'backend' | 'agent' | 'worker'
 

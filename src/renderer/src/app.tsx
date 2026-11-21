@@ -1,11 +1,8 @@
 import { useEffect } from 'react'
-import { ActivityRail } from '@/components/layout/activity-rail'
-import { SplitPane } from '@/components/layout/split-pane'
+import { WorkspaceLayout } from '@/components/layout/workspace-layout'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { ChatPanel } from '@/features/chat/chat-panel'
 import { SettingsDialog } from '@/features/settings/settings-dialog'
 import { activeBrowserTab, useWorkspace } from '@/features/workspace/store'
-import { WorkspacePanel } from '@/features/workspace/workspace-panel'
 import { startServicesSync } from '@/lib/services'
 
 let booted = false
@@ -56,10 +53,7 @@ export function App() {
 
   return (
     <TooltipProvider delay={400}>
-      <div className="flex h-full">
-        <ActivityRail />
-        <SplitPane storageKey="layout:split" defaultRatio={0.46} left={<ChatPanel />} right={<WorkspacePanel />} />
-      </div>
+      <WorkspaceLayout />
       <SettingsDialog />
     </TooltipProvider>
   )
