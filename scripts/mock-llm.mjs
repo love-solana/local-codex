@@ -5,6 +5,7 @@ import http from 'node:http'
 
 const MODELS = ['mock-agent', 'mock-agent-2']
 const failures = new Map()
+const requests = []
 
 function lastUserText(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -40,6 +41,7 @@ function chunk(res, model, delta, finish = null) {
 }
 
 const server = http.createServer(async (req, res) => {
+  if (req.method === 'GET' && req.url === '/test/requests') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify(requests)) }
   if (req.method === 'GET' && req.url === '/test/stats') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify(Object.fromEntries(failures))) }
   if (req.method === 'GET' && req.url.endsWith('/models')) {
     res.setHeader('Content-Type', 'application/json')
@@ -52,6 +54,7 @@ const server = http.createServer(async (req, res) => {
   let raw = ''
   for await (const c of req) raw += c
   const body = JSON.parse(raw)
+  requests.push(body); if (requests.length > 100) requests.shift()
   const text = lastUserText(body.messages)
   const forced = text.match(/\[\[fail:(\d+):(\d+)\]\]/) ?? (body.messages.at(-1)?.role === 'tool' ? text.match(/\[\[fail-after-tool:(\d+):(\d+)\]\]/) : null)
   if (forced) {

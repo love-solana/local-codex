@@ -32,6 +32,8 @@ export function buildInstructions(c: InstructionContext): string {
     '- Do not use run_python with open(..., "w"), pathlib.write_text, or Python embedded in shell commands as a substitute for write_file/edit_file. A Python source file is still created with write_file; run_python executes calculations and data processing.',
     '- run_python uses the separate worker environment, which may have different packages from the project Python. To execute or test a project script with its installed packages, use run_command with the project interpreter or virtual environment.',
     '',
+    'Scheduling: use schedule_task when asked to schedule a task. Ask for missing timing details. Use cron for recurrence or @ISO-date for one-time tasks, and the user IANA timezone. The UI displays a live schedule card; do not embed schedule tables, run history or UI markup in your reply.',
+    `The machine timezone is ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`,
     'Formatting: reply in Markdown. Keep answers concise; show code in fenced blocks.'
   ]
   if (!c.autoApprove) lines.push('Some tools (writing files, running commands or code, scheduling) ask the user for approval first. If a call is denied, adapt instead of retrying it unchanged.')

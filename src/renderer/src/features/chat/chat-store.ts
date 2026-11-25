@@ -46,6 +46,8 @@ interface ChatData {
   projects: Project[]
   models: ModelGroup[]
   modelsLoading: boolean
+  scheduledOpen: boolean
+  setScheduledOpen(open: boolean): void
   settingsOpen: boolean
   settingsSection: SettingsSection
   /** A thread another surface (e.g. an automation run) asked the chat to open. */
@@ -64,10 +66,12 @@ export const useChatData = create<ChatData>((set, get) => ({
   projects: [],
   models: [],
   modelsLoading: false,
+  scheduledOpen: false,
+  setScheduledOpen: (scheduledOpen) => set({ scheduledOpen }),
   settingsOpen: false,
   settingsSection: 'providers',
   pendingThreadId: null,
-  openThread: (id) => set({ pendingThreadId: id, settingsOpen: false }),
+  openThread: (id) => set({ pendingThreadId: id, settingsOpen: false, scheduledOpen: false }),
   clearPendingThread: () => set({ pendingThreadId: null }),
 
   async loadProjects() {

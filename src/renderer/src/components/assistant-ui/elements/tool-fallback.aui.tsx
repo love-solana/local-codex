@@ -1,3 +1,4 @@
+import { ScheduleCard } from '@/features/schedules/schedule-card';
 "use client";
 
 import {
@@ -1266,6 +1267,8 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
       triggerRef.current?.focus({ preventScroll: true });
     }
   }, [approval, isRequiresAction, status?.type]);
+
+  if (toolName === 'schedule_task' && status?.type === 'complete' && !isError && typeof objectValue(result).jobId === 'string') return <ScheduleCard jobId={objectValue(result).jobId as string} />;
 
   return (
     <ToolFallbackRoot open={open} onOpenChange={setOpen}>

@@ -1,3 +1,4 @@
+import { scheduleReceipt } from '../../../src/shared/schedule-output'
 import { isStepCount, tool, ToolLoopAgent, type ToolSet } from 'ai'
 import { mcpToolSet } from './mcp'
 import { createLanguageModel, type ModelSelection } from './providers'
@@ -18,7 +19,7 @@ export function desktopTools(mode: 'chat' | 'agent', ctx: ToolContext): ToolSet 
       inputSchema: def.inputSchema,
       execute: (input: unknown) => runTool(name, input, ctx),
       toModelOutput: ({ output }: { output: unknown }) =>
-        isImage(output)
+        name === 'schedule_task' ? { type: 'json', value: scheduleReceipt(output) } : isImage(output)
           ? {
               type: 'content',
               value: [

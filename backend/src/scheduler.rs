@@ -2,6 +2,7 @@ use crate::AppState;
 use crate::api::{ApiError, run_row};
 use crate::db::{new_id, now};
 use chrono::{DateTime, Local, SecondsFormat, Utc};
+use chrono_tz::Tz;
 use croner::Cron;
 use croner::parser::{CronParser, Seconds};
 use rusqlite::params;
@@ -19,22 +20,37 @@ fn parse(schedule: &str) -> Result<Cron, String> {
         .map_err(|e| format!("Invalid cron schedule: {e}"))
 }
 
-fn utc_text(t: DateTime<Local>) -> String {
-    t.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true)
+pub fn next_run(schedule: &str, timezone: &str) -> Result<Option<String>, String> {
+    validate_timezone(timezone)?;
+    if let Some(at) = schedule.strip_prefix('@') {
+        let at = DateTime::parse_from_rfc3339(at).map_err(|_| "Invalid one-time date".to_string())?.with_timezone(&Utc);
+        return Ok((at > Utc::now()).then(|| at.to_rfc3339_opts(SecondsFormat::Millis, true)));
+    }
+    let cron = parse(schedule)?;
+    let next = if timezone == "local" {
+        cron.find_next_occurrence(&Local::now(), false).map(|t| t.with_timezone(&Utc))
+    } else {
+        let tz: Tz = timezone.parse().map_err(|_| "Invalid timezone".to_string())?;
+        cron.find_next_occurrence(&Utc::now().with_timezone(&tz), false).map(|t| t.with_timezone(&Utc))
+    }.map_err(|e| format!("Schedule never fires: {e}"))?;
+    Ok(Some(next.to_rfc3339_opts(SecondsFormat::Millis, true)))
 }
 
-/// Schedules are evaluated in the machine's local time zone, stored as UTC.
-pub fn next_run(schedule: &str) -> Result<String, String> {
-    let cron = parse(schedule)?;
-    let next = cron
-        .find_next_occurrence(&Local::now(), false)
-        .map_err(|e| format!("Schedule never fires: {e}"))?;
-    Ok(utc_text(next))
+fn validate_timezone(timezone: &str) -> Result<(), String> {
+    if timezone != "local" { timezone.parse::<Tz>().map_err(|_| "Invalid IANA timezone".to_string())?; }
+    Ok(())
 }
 
-pub fn preview(schedule: &str, count: usize) -> Result<(String, Vec<String>), String> {
+pub fn preview(schedule: &str, timezone: &str, count: usize) -> Result<(String, Vec<String>), String> {
+    let first = next_run(schedule, timezone)?.ok_or_else(|| "Choose a date in the future".to_string())?;
+    if schedule.starts_with('@') { return Ok(("Once".into(), vec![first])); }
     let cron = parse(schedule)?;
-    let next = cron.iter_after(Local::now()).take(count).map(utc_text).collect();
+    let next = if timezone == "local" {
+        cron.iter_after(Local::now()).take(count).map(|t| t.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true)).collect()
+    } else {
+        let tz: Tz = timezone.parse().map_err(|_| "Invalid timezone".to_string())?;
+        cron.iter_after(Utc::now().with_timezone(&tz)).take(count).map(|t| t.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true)).collect()
+    };
     Ok((cron.describe(), next))
 }
 
@@ -43,7 +59,7 @@ pub async fn run_loop(state: Arc<AppState>) {
         let due: Vec<String> = {
             let db = state.db.lock().unwrap();
             let mut stmt = db
-                .prepare("SELECT id FROM jobs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?1")
+                .prepare("SELECT id FROM jobs WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?1 AND NOT EXISTS (SELECT 1 FROM job_runs WHERE job_id = jobs.id AND status = 'running')")
                 .expect("valid query");
             stmt.query_map([now()], |r| r.get(0))
                 .map(|rows| rows.filter_map(Result::ok).collect())
@@ -57,7 +73,7 @@ pub async fn run_loop(state: Arc<AppState>) {
 
         let next: Option<String> = {
             let db = state.db.lock().unwrap();
-            db.query_row("SELECT MIN(next_run_at) FROM jobs WHERE enabled = 1", [], |r| r.get(0))
+            db.query_row("SELECT MIN(next_run_at) FROM jobs WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM job_runs WHERE job_id = jobs.id AND status = 'running')", [], |r| r.get(0))
                 .unwrap_or(None)
         };
         let wait = next
@@ -90,11 +106,11 @@ pub fn trigger(state: Arc<AppState>, job_id: &str, trigger: &str) -> Result<Valu
     let run_id = new_id();
     let (spec, run) = {
         let db = state.db.lock().unwrap();
-        let (name, kind, payload, schedule, enabled, project_id): (String, String, String, String, bool, Option<String>) = db
+        let (name, kind, payload, schedule, enabled, project_id, timezone): (String, String, String, String, bool, Option<String>, String) = db
             .query_row(
-                "SELECT name, kind, payload, schedule, enabled, project_id FROM jobs WHERE id = ?1",
+                "SELECT name, kind, payload, schedule, enabled, project_id, timezone FROM jobs WHERE id = ?1",
                 [job_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? != 0, r.get(5)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? != 0, r.get(5)?, r.get(6)?)),
             )?;
         let project_path: Option<String> = match &project_id {
             Some(pid) => db
@@ -102,15 +118,18 @@ pub fn trigger(state: Arc<AppState>, job_id: &str, trigger: &str) -> Result<Valu
                 .ok(),
             None => None,
         };
+        let running: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM job_runs WHERE job_id = ?1 AND status = 'running')", [job_id], |r| r.get(0))?;
+        if running { return Err(ApiError::bad_request("This task is already running")); }
+        if trigger == "schedule" && !enabled { return Err(ApiError::bad_request("Task is paused")); }
         let started = now();
         db.execute(
             "INSERT INTO job_runs (id, job_id, status, trigger, started_at) VALUES (?1, ?2, 'running', ?3, ?4)",
             params![run_id, job_id, trigger, started],
         )?;
         if trigger == "schedule" {
-            let next = if enabled { next_run(&schedule).ok() } else { None };
+            let next = if enabled { next_run(&schedule, &timezone).ok().flatten() } else { None };
             db.execute(
-                "UPDATE jobs SET last_run_at = ?1, last_status = 'running', next_run_at = ?2 WHERE id = ?3",
+                "UPDATE jobs SET last_run_at = ?1, last_status = 'running', next_run_at = ?2, enabled = CASE WHEN ?2 IS NULL THEN 0 ELSE enabled END WHERE id = ?3",
                 params![started, next, job_id],
             )?;
         } else {
@@ -143,6 +162,7 @@ pub fn trigger(state: Arc<AppState>, job_id: &str, trigger: &str) -> Result<Valu
             params![status, output, error, thread_id, now(), run_id],
         );
         let _ = db.execute("UPDATE jobs SET last_status = ?1 WHERE id = ?2", params![status, job_id]);
+        state.wake.notify_one();
     });
 
     Ok(run)
@@ -173,18 +193,20 @@ fn str_field<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
 
 async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -> anyhow::Result<Outcome> {
     let payload = &spec.payload;
-    let timeout_secs = payload.get("timeout_secs").and_then(Value::as_u64).unwrap_or(300);
+    let timeout_secs = payload.get("timeout_secs").and_then(Value::as_u64).unwrap_or(300).clamp(1, 1800);
     match spec.kind.as_str() {
-        "agent" => {
+        "agent" | "workflow" => {
             let base = state.cfg.agent_url.as_deref().ok_or_else(|| anyhow::anyhow!("Agent service is not configured"))?;
             let prompt = str_field(payload, "prompt").ok_or_else(|| anyhow::anyhow!("Agent job needs a prompt"))?;
             let res = state
                 .http
                 .post(format!("{base}/api/jobs/run"))
                 .bearer_auth(&state.cfg.internal_token)
-                .timeout(Duration::from_secs(timeout_secs.max(60) * 6))
+                .timeout(Duration::from_secs(timeout_secs + 30))
                 .json(&json!({
+                    "timeoutMs": timeout_secs * 1000,
                     "jobId": job_id,
+                    "mode": if spec.kind == "agent" && payload.get("execution").and_then(Value::as_str) == Some("call") { "chat" } else { "agent" },
                     "runId": run_id,
                     "name": spec.name,
                     "prompt": prompt,
@@ -198,7 +220,7 @@ async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -
             let body: Value = res.json().await.unwrap_or_else(|_| json!({}));
             if !status.is_success() {
                 let msg = body.get("error").and_then(Value::as_str).unwrap_or("Agent run failed");
-                return Ok(Outcome { ok: false, output: String::new(), error: Some(format!("{status}: {msg}")), thread_id: None });
+                return Ok(Outcome { ok: false, output: String::new(), error: Some(format!("{status}: {msg}")), thread_id: body.get("threadId").and_then(Value::as_str).map(String::from) });
             }
             Ok(Outcome {
                 ok: true,
@@ -296,5 +318,29 @@ async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -
             }
         }
         other => Err(anyhow::anyhow!("Unknown job kind {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn timezone_and_once_validation() {
+        let (_, upcoming) = preview("0 9 * * *", "Asia/Tehran", 5).unwrap();
+        assert_eq!(upcoming.len(), 5);
+        assert!(upcoming.iter().all(|t| t.contains("T05:30:00")));
+        assert!(preview("invalid", "UTC", 5).is_err());
+        assert!(preview("0 9 * * *", "Invalid/Zone", 5).is_err());
+        assert!(next_run("@2020-01-01T00:00:00Z", "UTC").unwrap().is_none());
+        assert!(preview("@2020-01-01T00:00:00Z", "UTC", 5).is_err());
+        assert_eq!(preview("@2099-01-01T00:00:00Z", "UTC", 5).unwrap().1.len(), 1);
+    }
+    #[tokio::test]
+    async fn overlapping_runs_are_rejected() {
+        let db = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        db.execute("INSERT INTO jobs (id,name,schedule,kind,payload,created_at,updated_at) VALUES ('test','test','0 9 * * *','agent','{}',?1,?1)", [now()]).unwrap();
+        db.execute("INSERT INTO job_runs (id,job_id,status,trigger,started_at) VALUES ('run','test','running','manual',?1)", [now()]).unwrap();
+        let state = Arc::new(AppState { db: std::sync::Mutex::new(db), cfg: crate::Config { ui_token: String::new(), internal_token: String::new(), agent_url: None, worker_url: None }, http: reqwest::Client::new(), wake: tokio::sync::Notify::new() });
+        assert!(trigger(state, "test", "manual").is_err());
     }
 }

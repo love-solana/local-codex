@@ -145,11 +145,15 @@ export type ThreadComponents = {
   ComposerHeader?: ComponentType | undefined;
 };
 
-const messageGroupBy = groupPartByType({
+const baseMessageGroupBy = groupPartByType({
   reasoning: ["group-chainOfThought", "group-reasoning"],
   "tool-call": ["group-chainOfThought", "group-tool"],
   "standalone-tool-call": [],
 });
+
+// Keep schedule cards visible after the assistant has finished its work.
+const messageGroupBy = (part: Parameters<typeof baseMessageGroupBy>[0], context?: Parameters<typeof baseMessageGroupBy>[1]) =>
+  part.type === 'tool-call' && part.toolName === 'schedule_task' ? [] : baseMessageGroupBy(part, context);
 
 type ThreadGroupKey =
   | "group-chainOfThought"

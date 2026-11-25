@@ -143,8 +143,8 @@ export const TOOL_DEFS = {
   },
   schedule_task: {
     description:
-      'Create a recurring automation that runs an agent prompt on a cron schedule (local time), e.g. "0 9 * * 1-5" for weekdays at 9:00.',
-    inputSchema: z.object({ name: z.string(), schedule: z.string(), prompt: z.string() }),
+      'Create a scheduled task. Use cron for recurring tasks or @ followed by an ISO date for one-time tasks. Specify the user timezone as an IANA name. Runs an agent call or durable workflow, e.g. "0 9 * * 1-5" for weekdays at 9:00.',
+    inputSchema: z.object({ name: z.string().min(1), schedule: z.string().min(1), prompt: z.string().min(1), timezone: z.string().optional(), execution: z.enum(['call', 'workflow']).optional() }),
     risky: true,
     modes: ['chat', 'agent']
   }

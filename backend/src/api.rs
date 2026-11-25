@@ -689,12 +689,19 @@ async fn put_settings(State(s): State<Shared>, Json(patch): Json<Map<String, Val
 }
 
 // ---------- jobs ----------
+fn validate_payload(kind: &str, payload: &Value) -> Result<(), ApiError> {
+    let field = match kind { "agent" | "workflow" => "prompt", "python" => "code", "shell" => "command", "http" => "url", _ => return Err(ApiError::bad_request("Unknown job kind")) };
+    if payload.get(field).and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) { return Err(ApiError::bad_request(format!("{field} is required"))); }
+    Ok(())
+}
+
 
 pub fn job_row(r: &Row) -> rusqlite::Result<Value> {
     Ok(json!({
         "id": r.get::<_, String>("id")?,
         "name": r.get::<_, String>("name")?,
         "schedule": r.get::<_, String>("schedule")?,
+        "timezone": r.get::<_, String>("timezone")?,
         "kind": r.get::<_, String>("kind")?,
         "payload": json_col(r, "payload")?,
         "enabled": bool_col(r, "enabled")?,
@@ -721,12 +728,14 @@ pub fn run_row(r: &Row) -> rusqlite::Result<Value> {
     }))
 }
 
-const JOB_KINDS: &[&str] = &["agent", "python", "http", "shell"];
+const JOB_KINDS: &[&str] = &["agent", "workflow", "python", "http", "shell"];
 
 #[derive(Deserialize)]
 struct JobInput {
     name: Option<String>,
     schedule: Option<String>,
+    timezone: Option<String>,
+    idempotency_key: Option<String>,
     kind: Option<String>,
     payload: Option<Value>,
     enabled: Option<bool>,
@@ -745,6 +754,10 @@ async fn get_job(State(s): State<Shared>, Path(id): Path<String>) -> ApiResult {
 }
 
 async fn create_job(State(s): State<Shared>, Json(j): Json<JobInput>) -> ApiResult {
+    if let Some(key) = &j.idempotency_key {
+        let db = s.db.lock().unwrap();
+        if let Some(job) = db.query_row("SELECT * FROM jobs WHERE idempotency_key = ?1", [key], job_row).optional()? { return Ok(Json(job)); }
+    }
     let name = j.name.filter(|n| !n.trim().is_empty()).ok_or_else(|| ApiError::bad_request("name is required"))?;
     let schedule = j.schedule.ok_or_else(|| ApiError::bad_request("schedule is required"))?;
     let kind = j.kind.unwrap_or_else(|| "agent".into());
@@ -752,14 +765,17 @@ async fn create_job(State(s): State<Shared>, Json(j): Json<JobInput>) -> ApiResu
         return Err(ApiError::bad_request(format!("kind must be one of {}", JOB_KINDS.join(", "))));
     }
     let enabled = j.enabled.unwrap_or(true);
-    let next = scheduler::next_run(&schedule).map_err(ApiError::bad_request)?;
+    let timezone = j.timezone.unwrap_or_else(|| "local".into());
+    let next = scheduler::next_run(&schedule, &timezone).map_err(ApiError::bad_request)?;
+    if enabled && next.is_none() { return Err(ApiError::bad_request("Choose a date in the future")); }
+    validate_payload(&kind, &j.payload.clone().unwrap_or_else(|| json!({})))?;
     let id = new_id();
     let ts = now();
     {
         let db = s.db.lock().unwrap();
         db.execute(
-            "INSERT INTO jobs (id, name, schedule, kind, payload, enabled, project_id, next_run_at, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+            "INSERT INTO jobs (id, name, schedule, kind, payload, enabled, project_id, next_run_at, created_at, updated_at, timezone, idempotency_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)",
             params![
                 id,
                 name,
@@ -768,8 +784,8 @@ async fn create_job(State(s): State<Shared>, Json(j): Json<JobInput>) -> ApiResu
                 json_text(&j.payload.unwrap_or_else(|| json!({}))),
                 enabled,
                 j.project_id.flatten(),
-                enabled.then_some(next),
-                ts
+                if enabled { next } else { None },
+                ts, timezone, j.idempotency_key
             ],
         )?;
     }
@@ -781,13 +797,16 @@ async fn create_job(State(s): State<Shared>, Json(j): Json<JobInput>) -> ApiResu
 async fn update_job(State(s): State<Shared>, Path(id): Path<String>, Json(j): Json<JobInput>) -> ApiResult {
     {
         let db = s.db.lock().unwrap();
-        let (cur_schedule, cur_enabled): (String, bool) = db.query_row(
-            "SELECT schedule, enabled FROM jobs WHERE id = ?1",
+        let (cur_schedule, cur_enabled, cur_timezone, cur_kind, cur_payload): (String, bool, String, String, String) = db.query_row(
+            "SELECT schedule, enabled, timezone, kind, payload FROM jobs WHERE id = ?1",
             [&id],
-            |r| Ok((r.get(0)?, bool_col(r, "enabled")?)),
+            |r| Ok((r.get(0)?, bool_col(r, "enabled")?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?;
+        let effective_kind = j.kind.as_deref().unwrap_or(&cur_kind);
+        validate_payload(effective_kind, &j.payload.clone().unwrap_or_else(|| serde_json::from_str(&cur_payload).unwrap_or(Value::Null)))?;
         let mut sets = vec![];
         if let Some(v) = j.name {
+            if v.trim().is_empty() { return Err(ApiError::bad_request("name is required")); }
             sets.push(("name", SqlValue::Text(v)));
         }
         if let Some(v) = j.kind {
@@ -804,12 +823,15 @@ async fn update_job(State(s): State<Shared>, Path(id): Path<String>, Json(j): Js
         }
         let schedule = j.schedule.clone().unwrap_or(cur_schedule);
         let enabled = j.enabled.unwrap_or(cur_enabled);
-        let next = scheduler::next_run(&schedule).map_err(ApiError::bad_request)?;
+        let timezone = j.timezone.unwrap_or(cur_timezone);
+        let next = scheduler::next_run(&schedule, &timezone).map_err(ApiError::bad_request)?;
+        if enabled && next.is_none() { return Err(ApiError::bad_request("Choose a date in the future")); }
+        sets.push(("timezone", SqlValue::Text(timezone)));
         if j.schedule.is_some() {
             sets.push(("schedule", SqlValue::Text(schedule)));
         }
         sets.push(("enabled", SqlValue::Integer(enabled as i64)));
-        sets.push(("next_run_at", text(enabled.then_some(next))));
+        sets.push(("next_run_at", text(if enabled { next } else { None })));
         update_row(&db, "jobs", &id, sets)?;
     }
     s.wake.notify_one();
@@ -820,6 +842,8 @@ async fn update_job(State(s): State<Shared>, Path(id): Path<String>, Json(j): Js
 async fn delete_job(State(s): State<Shared>, Path(id): Path<String>) -> ApiResult {
     let result = {
         let db = s.db.lock().unwrap();
+        let running: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM job_runs WHERE job_id = ?1 AND status = 'running')", [&id], |r| r.get(0))?;
+        if running { return Err(ApiError::bad_request("Wait for the current run to finish before deleting this task")); }
         delete_row(&db, "jobs", &id)
     };
     s.wake.notify_one();
@@ -840,7 +864,7 @@ async fn list_job_runs(State(s): State<Shared>, Path(id): Path<String>, Query(q)
     Ok(Json(query_all(
         &db,
         "SELECT * FROM job_runs WHERE job_id = ?1 ORDER BY started_at DESC LIMIT ?2",
-        params![id, q.limit.unwrap_or(50)],
+        params![id, q.limit.unwrap_or(50).clamp(1, 100)],
         run_row,
     )?))
 }
@@ -850,7 +874,7 @@ async fn list_runs(State(s): State<Shared>, Query(q): Query<LimitQuery>) -> ApiR
     Ok(Json(query_all(
         &db,
         "SELECT * FROM job_runs ORDER BY started_at DESC LIMIT ?1",
-        [q.limit.unwrap_or(50)],
+        [q.limit.unwrap_or(50).clamp(1, 100)],
         run_row,
     )?))
 }
@@ -858,10 +882,11 @@ async fn list_runs(State(s): State<Shared>, Query(q): Query<LimitQuery>) -> ApiR
 #[derive(Deserialize)]
 struct CronPreview {
     schedule: String,
+    timezone: Option<String>,
 }
 
 async fn preview_cron(Json(p): Json<CronPreview>) -> ApiResult {
-    Ok(Json(match scheduler::preview(&p.schedule, 5) {
+    Ok(Json(match scheduler::preview(&p.schedule, p.timezone.as_deref().unwrap_or("local"), 5) {
         Ok((description, next)) => json!({ "valid": true, "description": description, "next": next }),
         Err(error) => json!({ "valid": false, "error": error }),
     }))

@@ -104,10 +104,15 @@ pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch(SCHEMA)?;
     add_column_if_missing(&conn, "projects", "instructions", "TEXT NOT NULL DEFAULT ''")?;
+    add_column_if_missing(&conn, "jobs", "timezone", "TEXT NOT NULL DEFAULT 'local'")?;
+    add_column_if_missing(&conn, "jobs", "idempotency_key", "TEXT")?;
+    conn.execute_batch("CREATE UNIQUE INDEX IF NOT EXISTS jobs_idempotency_idx ON jobs(idempotency_key);")?;
     conn.execute(
         "UPDATE job_runs SET status = 'failed', error = 'Interrupted: the backend stopped during this run', finished_at = ?1 WHERE status = 'running'",
         [now()],
     )?;
+    conn.execute("UPDATE jobs SET last_status = 'failed' WHERE last_status = 'running'", [])?;
+    conn.execute_batch("CREATE INDEX IF NOT EXISTS jobs_due_idx ON jobs(enabled, next_run_at);")?;
     Ok(conn)
 }
 
@@ -140,4 +145,26 @@ pub fn json_col(row: &Row, name: &str) -> rusqlite::Result<Value> {
 
 pub fn bool_col(row: &Row, name: &str) -> rusqlite::Result<bool> {
     Ok(row.get::<_, i64>(name)? != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn restart_recovers_interrupted_status_and_preserves_jobs() {
+        let path = std::env::temp_dir().join(format!("ebb-scheduler-{}.sqlite", new_id()));
+        {
+            let db = open(&path).unwrap();
+            db.execute("INSERT INTO jobs (id,name,schedule,kind,payload,last_status,created_at,updated_at) VALUES ('job','Test','0 9 * * *','agent','{}','running',?1,?1)", [now()]).unwrap();
+            db.execute("INSERT INTO job_runs (id,job_id,status,trigger,started_at) VALUES ('run','job','running','schedule',?1)", [now()]).unwrap();
+        }
+        {
+            let db = open(&path).unwrap();
+            let (status, finished): (String, Option<String>) = db.query_row("SELECT status,finished_at FROM job_runs WHERE id='run'", [], |r| Ok((r.get(0)?,r.get(1)?))).unwrap();
+            assert_eq!(status, "failed");
+            assert!(finished.is_some());
+            assert_eq!(db.query_row("SELECT last_status FROM jobs WHERE id='job'", [], |r| r.get::<_,String>(0)).unwrap(), "failed");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 }

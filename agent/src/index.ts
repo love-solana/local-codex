@@ -24,7 +24,7 @@ import { projectChanges } from './lib/project-changes'
 import { gitReviewInfo, readGitReview } from './lib/git-review'
 import { aggregateChanges, lastTurnChanges } from '../../src/shared/review'
 import type { ReviewScope } from '../../src/shared/tool-results'
-import { chatErrorText, classifyChatError } from '../../src/shared/chat-errors'
+import { chatErrorText, classifyChatError, finishFailure } from '../../src/shared/chat-errors'
 import { recoveryState, updateRecovery } from './lib/model-recovery'
 import { guardWorkflowStream, heartbeatStream } from './lib/run-stream'
 
@@ -284,12 +284,14 @@ app.post('/api/threads/:id/title', async (c) => {
 
 app.post('/api/jobs/run', async (c) => {
   if (c.get('role') !== 'internal') return c.json({ error: 'Internal token required' }, 403)
-  const body = await c.req.json<{ name: string; prompt: string; providerId?: string; modelId?: string; projectId?: string | null }>()
+  const body = await c.req.json<{ name: string; prompt: string; timeoutMs?: number; mode?: 'chat' | 'agent'; providerId?: string; modelId?: string; projectId?: string | null }>()
+  const mode = body.mode === 'chat' ? 'chat' : 'agent'
+  const timeoutMs = Number.isFinite(body.timeoutMs) ? Math.max(1000, Math.min(body.timeoutMs!, 30 * 60_000)) : 300_000
   const { selection, project, ctx, instructions } = await chatContext({ messages: [], providerId: body.providerId, modelId: body.modelId, projectId: body.projectId })
 
   const thread = await backend<{ id: string }>('/threads', {
     method: 'POST',
-    body: { project_id: project?.id ?? null, title: `⏱ ${body.name}`, mode: 'agent' }
+    body: { project_id: project?.id ?? null, title: `⏱ ${body.name}`, mode }
   })
   const userMessage: UIMessage = { id: crypto.randomUUID(), role: 'user', parts: [{ type: 'text', text: body.prompt }] }
   await backend(`/threads/${thread.id}/messages`, {
@@ -297,35 +299,57 @@ app.post('/api/jobs/run', async (c) => {
     body: { id: userMessage.id, parent_id: null, format: MESSAGE_FORMAT, content: { role: 'user', parts: userMessage.parts } }
   })
 
-  const run = await start(agentWorkflow, [
-    {
-      messages: [{ role: 'user', content: body.prompt }],
-      providerId: selection.provider.id,
-      providerKind: selection.provider.kind,
-      modelId: selection.modelId,
-      instructions: instructions('agent', true, true),
-      ctx: { ...ctx, threadId: thread.id },
-      autoApprove: true
+  try {
+    if (mode === 'chat') {
+      const agent = await createChatAgent({ selection, ctx: { ...ctx, threadId: thread.id, turnId: userMessage.id }, instructions: instructions('chat', true, true), autoApprove: true })
+      const result = await agent.stream({ prompt: body.prompt, abortSignal: AbortSignal.timeout(timeoutMs) })
+      let assistant: UIMessage | undefined
+      for await (const message of readUIMessageStream({ stream: result.toUIMessageStream() })) assistant = message
+      const failure = finishFailure(await result.finishReason)
+      if (failure) throw failure
+      if (assistant) await backend(`/threads/${thread.id}/messages`, {
+        method: 'POST', body: { id: assistant.id || crypto.randomUUID(), parent_id: userMessage.id, format: MESSAGE_FORMAT, content: { role: 'assistant', parts: assistant.parts, metadata: { modelId: selection.modelId, providerName: selection.provider.name, mode } } }
+      })
+      return c.json({ text: await result.text, threadId: thread.id })
     }
-  ])
 
-  let assistant: UIMessage | undefined
-  for await (const message of readUIMessageStream({ stream: run.readable.pipeThrough(createModelCallToUIChunkTransform()) })) {
-    assistant = message
-  }
-  const result = await run.returnValue
-  if (assistant) {
-    await backend(`/threads/${thread.id}/messages`, {
-      method: 'POST',
-      body: {
-        id: assistant.id || crypto.randomUUID(),
-        parent_id: userMessage.id,
-        format: MESSAGE_FORMAT,
-        content: { role: 'assistant', parts: assistant.parts, metadata: { modelId: selection.modelId, providerName: selection.provider.name, mode: 'agent' } }
+    const run = await start(agentWorkflow, [
+      {
+        messages: [{ role: 'user', content: body.prompt }],
+        providerId: selection.provider.id,
+        providerKind: selection.provider.kind,
+        modelId: selection.modelId,
+        instructions: instructions('agent', true, true),
+        ctx: { ...ctx, threadId: thread.id, turnId: userMessage.id },
+        autoApprove: true
       }
-    })
+    ])
+
+    const deadline = setTimeout(() => { void run.cancel().catch(() => {}) }, timeoutMs)
+    try {
+      let assistant: UIMessage | undefined
+      for await (const message of readUIMessageStream({ stream: run.readable.pipeThrough(createModelCallToUIChunkTransform()) })) {
+        assistant = message
+      }
+      const result = await run.returnValue
+      if (assistant) {
+        await backend(`/threads/${thread.id}/messages`, {
+          method: 'POST',
+          body: {
+            id: assistant.id || crypto.randomUUID(),
+            parent_id: userMessage.id,
+            format: MESSAGE_FORMAT,
+            content: { role: 'assistant', parts: assistant.parts, metadata: { modelId: selection.modelId, providerName: selection.provider.name, mode: 'agent' } }
+          }
+        })
+      }
+      return c.json({ text: result.text, threadId: thread.id, runId: run.runId })
+    } finally { clearTimeout(deadline) }
+  } catch (error) {
+    const message = chatErrorText(error)
+    await backend(`/threads/${thread.id}/messages`, { method: 'POST', body: { id: crypto.randomUUID(), parent_id: userMessage.id, format: MESSAGE_FORMAT, content: { role: 'assistant', parts: [{ type: 'text', text: `Scheduled task failed: ${message}` }] } } }).catch(() => {})
+    return c.json({ error: message, threadId: thread.id }, 500)
   }
-  return c.json({ text: result.text, threadId: thread.id, runId: run.runId })
 })
 
 // ---------- MCP ----------

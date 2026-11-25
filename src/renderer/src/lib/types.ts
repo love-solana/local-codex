@@ -75,12 +75,13 @@ export interface McpStatus {
   error?: string
 }
 
-export type JobKind = 'agent' | 'python' | 'http' | 'shell'
+export type JobKind = 'agent' | 'workflow' | 'python' | 'http' | 'shell'
 
 export interface Job {
   id: string
   name: string
   schedule: string
+  timezone: string
   kind: JobKind
   payload: Record<string, unknown>
   enabled: boolean

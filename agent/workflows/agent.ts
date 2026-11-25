@@ -1,3 +1,4 @@
+import { scheduleReceipt } from '../../src/shared/schedule-output'
 import { WorkflowAgent, type ModelCallStreamPart } from '@ai-sdk/workflow'
 import { isStepCount, jsonSchema, tool, type ModelMessage, type ToolSet } from 'ai'
 import { getWritable } from 'workflow'
@@ -48,7 +49,7 @@ export async function agentWorkflow(input: AgentRunInput): Promise<AgentRunOutpu
       inputSchema: def.inputSchema,
       needsApproval: !input.autoApprove && Boolean(def.risky),
       execute: (args: unknown) => runToolStep(name, args, input.ctx),
-      toModelOutput
+      toModelOutput: name === 'schedule_task' ? ({ output }: { output: unknown }) => ({ type: 'json' as const, value: scheduleReceipt(output) }) : toModelOutput
     }) as ToolSet[string]
   }
 

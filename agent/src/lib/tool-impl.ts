@@ -237,10 +237,12 @@ async function executeTool(name: ToolName, input: any, ctx: ToolContext): Promis
         method: 'POST',
         body: {
           name: input.name,
+          idempotency_key: ctx.threadId && ctx.turnId ? JSON.stringify([ctx.threadId, ctx.turnId, input.name, input.schedule]) : undefined,
           schedule: input.schedule,
-          kind: 'agent',
+          kind: input.execution === 'call' ? 'agent' : 'workflow',
+          timezone: input.timezone ?? 'local',
           project_id: ctx.projectId ?? null,
-          payload: { prompt: input.prompt, provider_id: ctx.providerId, model_id: ctx.modelId }
+          payload: { prompt: input.prompt, execution: input.execution ?? 'workflow', provider_id: ctx.providerId, model_id: ctx.modelId }
         }
       })
       return { created: true, jobId: job.id, nextRun: job.next_run_at }

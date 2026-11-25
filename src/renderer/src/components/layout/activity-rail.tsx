@@ -14,6 +14,8 @@ interface RailItem {
 }
 
 export function ActivityRail() {
+  const scheduledOpen = useChatData((s) => s.scheduledOpen)
+  const setScheduledOpen = useChatData((s) => s.setScheduledOpen)
   const sidebarOpen = useChatPrefs((s) => s.sidebarOpen)
   const toggleSidebar = useChatPrefs((s) => s.toggleSidebar)
   const openSettings = useChatData((s) => s.openSettings)
@@ -21,10 +23,10 @@ export function ActivityRail() {
   const section = useChatData((s) => s.settingsSection)
 
   const items: RailItem[] = [
-    { id: 'home', label: 'Home', icon: House, run: () => toggleSidebar(true), active: !settingsOpen },
-    { id: 'history', label: sidebarOpen ? 'Hide chats' : 'Show chats', icon: History, run: () => toggleSidebar(), active: sidebarOpen && !settingsOpen },
-    { id: 'projects', label: 'Projects', icon: FolderGit2, run: () => toggleSidebar(true) },
-    { id: 'automations', label: 'Automations', icon: Clock, run: () => openSettings('automations'), active: settingsOpen && section === 'automations' },
+    { id: 'home', label: 'Home', icon: House, run: () => { setScheduledOpen(false); toggleSidebar(true) }, active: !settingsOpen && !scheduledOpen },
+    { id: 'history', label: sidebarOpen ? 'Hide chats' : 'Show chats', icon: History, run: () => { setScheduledOpen(false); toggleSidebar() }, active: sidebarOpen && !settingsOpen },
+    { id: 'projects', label: 'Projects', icon: FolderGit2, run: () => { setScheduledOpen(false); toggleSidebar(true) } },
+    { id: 'automations', label: 'Scheduled', icon: Clock, run: () => setScheduledOpen(!scheduledOpen), active: scheduledOpen },
     { id: 'mcp', label: 'MCP servers', icon: Plug, run: () => openSettings('mcp'), active: settingsOpen && section === 'mcp' }
   ]
 
