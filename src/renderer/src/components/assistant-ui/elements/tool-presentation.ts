@@ -1,7 +1,7 @@
 import {
   AppWindow, ArrowDownUp, Braces, Camera, CheckSquare, Clock3,
   FilePenLine, FilePlus2, FileSearch, FileText, FolderSearch, Globe,
-  Keyboard, ListFilter, MousePointer2, ScanText, Search, Terminal,
+  Keyboard, ListFilter, MousePointer2, ScanText, Monitor, Terminal,
   TextCursorInput, Timer, Wrench, type LucideIcon,
 } from 'lucide-react'
 
@@ -17,7 +17,7 @@ const presentations: Record<string, ToolPresentation> = {
   browser_tabs: { title: 'Browser tabs', running: 'Checking browser tabs', complete: 'Browser tabs checked', icon: AppWindow },
   browser_open: { title: 'Page navigation', running: 'Opening page', complete: 'Page opened', icon: Globe },
   browser_history: { title: 'Browser navigation', running: 'Navigating browser', complete: 'Browser navigated', icon: ArrowDownUp },
-  browser_snapshot: { title: 'Page inspection', running: 'Checking page', complete: 'Page checked', icon: Search },
+  browser_snapshot: { title: 'Page inspection', running: 'Checking page', complete: 'Page checked', icon: Monitor },
   browser_click: { title: 'Page interaction', running: 'Clicking page element', complete: 'Page element clicked', icon: MousePointer2 },
   browser_type: { title: 'Text entry', running: 'Entering text', complete: 'Text entered', icon: TextCursorInput },
   browser_fill_form: { title: 'Form entry', running: 'Filling form', complete: 'Form filled', icon: CheckSquare },

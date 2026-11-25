@@ -48,6 +48,9 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
   handle(IPC.browser.forward, withId((id) => browser.forward(id)))
   handle(IPC.browser.reload, withId((id) => browser.reload(id)))
   handle(IPC.browser.stop, withId((id) => browser.stop(id)))
+  handle(IPC.browser.proceedCertificate, (id, fingerprint) => {
+    if (isString(id) && isString(fingerprint)) browser.proceedCertificate(id, fingerprint)
+  })
   handle(IPC.browser.openDevTools, withId((id) => browser.openDevTools(id)))
   handle(IPC.browser.capture, withId((id) => browser.capture(id)))
   handle(IPC.browser.fingerprint, withId((id) => browser.fingerprint(id)))

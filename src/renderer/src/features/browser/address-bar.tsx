@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Globe, Lock, Search } from 'lucide-react'
+import { Globe, Lock, Search, ShieldAlert } from 'lucide-react'
 import type { BrowserTabState } from '@shared/ipc'
 import { useWorkspace } from '@/features/workspace/store'
 import { cn } from '@/lib/utils'
@@ -24,8 +24,8 @@ export function AddressBar({ tab }: { tab: BrowserTabState }) {
     inputRef.current?.select()
   }, [focusToken, tab.id])
 
-  const secure = tab.url.startsWith('https://')
-  const Icon = focused || !tab.url ? Search : secure ? Lock : Globe
+  const secure = tab.url.startsWith('https://') && !tab.insecure
+  const Icon = tab.insecure ? ShieldAlert : focused || !tab.url ? Search : secure ? Lock : Globe
 
   return (
     <form
@@ -40,7 +40,8 @@ export function AddressBar({ tab }: { tab: BrowserTabState }) {
         inputRef.current?.blur()
       }}
     >
-      <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+      <Icon className={cn('size-3.5 shrink-0', tab.insecure ? 'text-amber-500' : 'text-muted-foreground')} />
+      {tab.insecure && <span className="shrink-0 text-[11px] text-amber-500">Not secure</span>}
       <input
         ref={inputRef}
         value={draft}

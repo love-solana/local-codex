@@ -1,5 +1,6 @@
 import { makeAssistantToolUI } from '@assistant-ui/react'
-import { Camera, Loader2 } from 'lucide-react'
+import { Camera } from 'lucide-react'
+import { ToolActivityIcon } from '@/components/assistant-ui/elements/tool-activity-icon'
 
 interface ScreenshotResult {
   kind: 'image'
@@ -14,7 +15,7 @@ const ScreenshotToolUI = makeAssistantToolUI<{ tabId?: string }, ScreenshotResul
     if (!result?.data) {
       return (
         <div className="my-1.5 flex items-center gap-2 text-xs text-muted-foreground">
-          {status.type === 'running' ? <Loader2 className="size-3.5 animate-spin" /> : <Camera className="size-3.5" />}
+          <ToolActivityIcon toolName="browser_screenshot" running={status.type === 'running'} />
           {status.type === 'running' ? 'Taking a screenshot…' : 'Screenshot unavailable'}
         </div>
       )

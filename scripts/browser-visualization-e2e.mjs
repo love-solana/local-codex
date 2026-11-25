@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createServer as createHttpsServer } from 'node:https'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
@@ -12,7 +13,7 @@ const root = path.resolve(import.meta.dirname, '..')
 const profile = await mkdtemp(path.join(tmpdir(), 'ebb-visualization-'))
 const output = path.join(root, 'out/browser-visualization-verification')
 await mkdir(output, { recursive: true })
-let server, electron, page
+let server, electron, page, tlsServer
 try {
   await build({ configFile: false, resolve: { alias: { '@shared': path.join(root, 'src/shared') } }, build: {
     ssr: path.join(root, 'scripts/fixtures/browser-visualization-main.ts'), outDir: path.join(output, 'main'), emptyOutDir: true,
@@ -129,10 +130,33 @@ try {
   await page.getByLabel('Agent using browser', { exact: true }).waitFor()
   await page.evaluate(id => window.desktop.browser.close(id), tabId)
   await closing
+  // The bundled self-signed key is test-only. Approval is scoped to the exact origin/certificate.
+  tlsServer = createHttpsServer({ key: await readFile(path.join(root, 'scripts/fixtures/tls/localhost-key.pem')), cert: await readFile(path.join(root, 'scripts/fixtures/tls/localhost-cert.pem')) }, (_req, res) => {
+    res.end('<title>Local HTTPS fixture</title><h1>Certificate bypass worked</h1>')
+  })
+  await new Promise(resolve => tlsServer.listen(0, '127.0.0.1', resolve))
+  const tlsPort = tlsServer.address().port
+  const tlsId = await page.evaluate(url => window.desktop.browser.create(url), `https://localhost:${tlsPort}/`)
+  await page.locator('[data-slot="certificate-warning"]').waitFor()
+  const failure = (await state()).tabs.find(tab => tab.id === tlsId).certificateError
+  assert.ok(failure?.fingerprint)
+  await page.evaluate(id => window.desktop.browser.proceedCertificate(id, 'stale-fingerprint'), tlsId)
+  assert.ok((await state()).tabs.find(tab => tab.id === tlsId).certificateError, 'Stale approval must not bypass TLS')
+  await page.screenshot({ path: path.join(output, 'certificate-warning.png') })
+  await page.getByRole('button', { name: `Proceed to localhost:${tlsPort} (unsafe)`, exact: true }).click()
+  await page.waitForFunction(id => window.desktop.browser.getState().then(state => state.tabs.some(tab => tab.id === id && tab.title === 'Local HTTPS fixture' && !tab.loading)), tlsId)
+  assert.equal((await state()).tabs.find(tab => tab.id === tlsId).insecure, true)
+  await page.getByText('Not secure', { exact: true }).waitFor()
+  // A different origin using the same certificate still needs its own approval.
+  const otherId = await page.evaluate(url => window.desktop.browser.create(url), `https://127.0.0.1:${tlsPort}/`)
+  await page.waitForFunction(id => window.desktop.browser.getState().then(state => state.tabs.some(tab => tab.id === id && !!tab.certificateError)), otherId)
+  await page.getByRole('button', { name: 'Back to safety', exact: true }).click()
+  await page.waitForFunction(id => window.desktop.browser.getState().then(state => state.tabs.some(tab => tab.id === id && tab.url === 'about:blank' && !tab.certificateError && !tab.insecure)), otherId)
   assert.deepEqual(errors, [])
-  console.log('PASS: real typing/click/select/scroll, cursor overlay, redacted visual payloads, native tab reveal/status, navigation, failure, cleanup and tab closure.')
+  console.log('PASS: real typing/click/select/scroll, zoom alignment, cursor overlay, private visual payloads, tab status, lifecycle cleanup, and explicit origin-scoped certificate bypass.')
   console.log(`Screenshots: ${output}`)
 } finally {
   await electron?.close()
+  if (tlsServer) { tlsServer.closeAllConnections(); await new Promise(resolve => tlsServer.close(resolve)) }
   await server?.close()
 }

@@ -12,6 +12,7 @@ export const IPC = {
     forward: 'browser:forward',
     reload: 'browser:reload',
     stop: 'browser:stop',
+    proceedCertificate: 'browser:proceed-certificate',
     setViewport: 'browser:set-viewport',
     capture: 'browser:capture',
     openDevTools: 'browser:open-devtools',
@@ -55,6 +56,8 @@ export interface ServicesState {
 }
 
 export interface BrowserTabState {
+  certificateError?: { url: string; error: string; fingerprint: string; issuer: string } | null
+  insecure?: boolean
   activity?: BrowserAgentActivity | null
   projectId?: string | null
   id: string

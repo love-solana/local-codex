@@ -1,6 +1,8 @@
 import { ScheduleCard } from '@/features/schedules/schedule-card';
 "use client";
 
+import { ToolActivityIcon } from './tool-activity-icon';
+
 import {
   forwardRef,
   memo,
@@ -185,24 +187,24 @@ function ToolFallbackTrigger({
       data-slot="tool-fallback-trigger"
       title={label}
       className={cn(
-        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full origin-left items-center gap-2 py-1.5 text-sm transition-[color,scale] active:scale-[0.98]",
+        "aui-tool-fallback-trigger group/trigger text-muted-foreground hover:text-foreground flex w-fit max-w-full origin-left items-center gap-1.5 py-1 text-xs transition-[color,scale] active:scale-[0.98]",
         className,
       )}
       {...props}
     >
-      <Icon
+      {isRunning || statusType === 'complete' ? <ToolActivityIcon toolName={toolName} running={isRunning} /> : <Icon
         data-slot="tool-fallback-trigger-icon"
         className={cn(
-          "aui-tool-fallback-trigger-icon size-3.5 shrink-0",
+          "aui-tool-fallback-trigger-icon size-3 shrink-0",
           statusType === "incomplete" && !isCancelled && "text-destructive",
           isCancelled && "text-muted-foreground",
           isRunning && "animate-spin [animation-duration:0.6s]",
         )}
-      />
+      />}
       <span
         data-slot="tool-fallback-trigger-label"
         className={cn(
-          "aui-tool-fallback-trigger-label-wrapper inline-block min-w-0 truncate text-start leading-5",
+          "aui-tool-fallback-trigger-label-wrapper inline-block min-w-0 truncate text-start leading-[18px]",
           isCancelled && "text-muted-foreground line-through",
           isRunning && "shimmer motion-reduce:animate-none",
         )}

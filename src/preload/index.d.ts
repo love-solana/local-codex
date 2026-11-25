@@ -15,6 +15,7 @@ export interface DesktopApi {
   }
   platform: string
   browser: {
+    proceedCertificate(id: string, fingerprint: string): Promise<void>
     create(input?: string, projectId?: string | null): Promise<string>
     close(id: string): Promise<void>
     activate(id: string | null, projectId?: string | null): Promise<void>

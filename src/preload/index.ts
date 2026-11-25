@@ -30,6 +30,7 @@ const api = {
   },
   platform: process.platform,
   browser: {
+    proceedCertificate: (id: string, fingerprint: string): Promise<void> => ipcRenderer.invoke(IPC.browser.proceedCertificate, id, fingerprint),
     create: (input?: string, projectId?: string | null): Promise<string> => ipcRenderer.invoke(IPC.browser.create, input, projectId),
     close: (id: string): Promise<void> => ipcRenderer.invoke(IPC.browser.close, id),
     activate: (id: string | null, projectId?: string | null): Promise<void> => ipcRenderer.invoke(IPC.browser.activate, id, projectId),

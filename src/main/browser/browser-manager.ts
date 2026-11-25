@@ -14,6 +14,10 @@ interface Tab {
 
 let configuredSession: Session | null = null
 
+function originOf(url: string): string {
+  try { return new URL(url).origin } catch { return '' }
+}
+
 function browserSession(): Session {
   if (configuredSession) return configuredSession
   const ses = session.fromPartition(PARTITION)
@@ -26,6 +30,7 @@ function browserSession(): Session {
 }
 
 export class BrowserManager {
+  private readonly certificateExceptions = new Map<string, string>()
   private readonly tabs = new Map<string, Tab>()
   private projectId: string | null = null
   private activeId: string | null = null
@@ -94,6 +99,8 @@ export class BrowserManager {
     if (!tab || !url) return
     tab.state.url = url
     tab.state.error = null
+    tab.state.certificateError = null
+    tab.state.insecure = this.certificateExceptions.has(originOf(url))
     tab.view.webContents.loadURL(url).catch(() => {})
     this.sync()
   }
@@ -107,7 +114,18 @@ export class BrowserManager {
   }
 
   reload(id: string): void {
+    const tab = this.tabs.get(id)
+    if (tab?.state.certificateError) { this.navigate(id, tab.state.certificateError.url); return }
     this.withContents(id, (wc) => wc.reload())
+  }
+
+  /** Only the trusted app renderer can approve the exact failed certificate shown to the user. */
+  proceedCertificate(id: string, fingerprint: string): void {
+    const tab = this.tabs.get(id)
+    const failure = tab?.state.certificateError
+    if (!tab || !failure || failure.fingerprint !== fingerprint) return
+    this.certificateExceptions.set(originOf(failure.url), fingerprint)
+    this.navigate(id, failure.url)
   }
 
   stop(id: string): void {
@@ -194,7 +212,7 @@ export class BrowserManager {
     const wc = tab.view.webContents
     const { state } = tab
     const refresh = (): void => {
-      state.url = wc.getURL() || state.url
+      state.url = state.certificateError?.url || wc.getURL() || state.url
       state.title = wc.getTitle() || state.url || 'New tab'
       state.loading = wc.isLoading()
       state.canGoBack = wc.navigationHistory.canGoBack()
@@ -205,6 +223,30 @@ export class BrowserManager {
     wc.setWindowOpenHandler(({ url }) => {
       this.create(url, state.projectId ?? null)
       return { action: 'deny' }
+    })
+    wc.on('certificate-error', (event, url, error, certificate, callback, isMainFrame) => {
+      event.preventDefault()
+      const origin = originOf(url)
+      const fingerprint = certificate.fingerprint
+      const approved = this.certificateExceptions.get(origin) === fingerprint
+      if (approved) {
+        if (isMainFrame) { state.insecure = true; state.certificateError = null }
+        callback(true)
+        this.emit()
+        return
+      }
+      if (isMainFrame) {
+        state.url = url
+        state.insecure = true
+        state.certificateError = { url, error, fingerprint, issuer: certificate.issuerName }
+        this.sync()
+      }
+      callback(false)
+    })
+    wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
+      if (!isMainFrame || isInPlace) return
+      state.certificateError = null
+      state.insecure = this.certificateExceptions.has(originOf(url))
     })
     wc.on('did-start-loading', () => {
       state.error = null
@@ -234,7 +276,7 @@ export class BrowserManager {
     const tab = this.activeId ? this.tabs.get(this.activeId) : undefined
     const { rect, visible } = this.viewport
 
-    if (!tab || tab.state.projectId !== this.projectId || !tab.state.url || !visible || !rect || rect.width <= 0 || rect.height <= 0) {
+    if (!tab || tab.state.certificateError || tab.state.projectId !== this.projectId || !tab.state.url || !visible || !rect || rect.width <= 0 || rect.height <= 0) {
       this.detach()
     } else {
       if (this.attachedId !== tab.state.id) {
@@ -269,6 +311,7 @@ export class BrowserManager {
       if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close()
     }
     this.tabs.clear()
+    this.certificateExceptions.clear()
     this.attachedId = null
   }
 }
