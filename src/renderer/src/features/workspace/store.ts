@@ -96,11 +96,14 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   applyBrowserState(state) {
     const prev = get()
     const ids = new Set(state.tabs.map((tab) => tab.id))
+    const agentTab = state.tabs.find((tab) => tab.projectId === prev.projectId && tab.activity?.phase === 'running'
+      && tab.activity.actionId !== prev.browser.tabs.find((old) => old.id === tab.id)?.activity?.actionId)
     const known = new Set([...prev.tabs, ...Object.values(prev.parked).flatMap((session) => session.tabs)].map((tab) => tab.id))
     const adopted = state.tabs.filter((tab) => !known.has(tab.id) && (tab.projectId !== undefined || !creatingBrowsers)).map((tab) => ({ id: tab.id, kind: 'browser' as const, projectId: tab.projectId === undefined ? prev.projectId : tab.projectId }))
     const update = (session: WorkspaceSession, projectId: string | null, added: WorkspaceTab[] = []) => {
       const tabs = [...session.tabs.filter((tab) => tab.kind !== 'browser' || ids.has(tab.id)), ...added]
       let activeId = session.activeId
+      if (projectId === prev.projectId && agentTab) activeId = agentTab.id
       if (added.some((tab) => tab.id === state.activeId)) activeId = state.activeId
       if (projectId === prev.projectId && state.activeId !== prev.browser.activeId && tabs.some((tab) => tab.id === state.activeId)) activeId = state.activeId
       if (activeId && !tabs.some((tab) => tab.id === activeId)) activeId = tabs.at(-1)?.id ?? null
@@ -122,7 +125,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
       const owner = key === '__no_project__' ? null : key
       return [key, update(session, owner, adopted.filter((tab) => tab.projectId === owner))]
     }))
-    set({ ...update(prev, prev.projectId, adopted.filter((tab) => tab.projectId === prev.projectId)), parked, browser: state })
+    set({ ...update(prev, prev.projectId, adopted.filter((tab) => tab.projectId === prev.projectId)), ...(agentTab ? { visible: true } : {}), parked, browser: state })
   },
 
   async newTab(input) {

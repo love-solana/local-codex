@@ -38,7 +38,7 @@ let n = 0
 const out = []
 const INTERACTIVE = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="switch"],[role="combobox"],[role="textbox"],[role="searchbox"],[role="slider"],[role="spinbutton"],[contenteditable=""],[contenteditable="true"],[onclick],[tabindex]:not([tabindex="-1"])'
 const LEAF = new Set(['A', 'BUTTON', 'SELECT', 'TEXTAREA', 'INPUT', 'SUMMARY'])
-const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'svg', 'SVG', 'HEAD', 'META', 'LINK'])
+const SKIP = new Set(['EBB-AGENT-VISUAL', 'SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'svg', 'SVG', 'HEAD', 'META', 'LINK'])
 
 const visible = (el) => {
   const r = el.getBoundingClientRect()

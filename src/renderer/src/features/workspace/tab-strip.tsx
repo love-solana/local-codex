@@ -1,4 +1,4 @@
-import { Folder, GitCompare, Globe, LoaderCircle, Maximize2, Minimize2, PanelRightClose, Plus, SquareTerminal, X } from 'lucide-react'
+import { Folder, GitCompare, Globe, LoaderCircle, Maximize2, Minimize2, MousePointer2, PanelRightClose, Plus, SquareTerminal, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -26,7 +26,9 @@ function TabLabel({ tab }: { tab: WorkspaceTab }) {
 
   return (
     <>
-      {browserTab?.loading ? (
+      {browserTab?.activity?.phase === 'running' ? (
+        <span title={`Agent: ${browserTab.activity.label}`} aria-label="Agent using browser"><MousePointer2 className="size-3.5 shrink-0 animate-pulse text-indigo-400 motion-reduce:animate-none" /></span>
+      ) : browserTab?.loading ? (
         <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
       ) : browserTab?.favicon ? (
         <img src={browserTab.favicon} alt="" className="size-3.5 shrink-0 rounded-sm" />

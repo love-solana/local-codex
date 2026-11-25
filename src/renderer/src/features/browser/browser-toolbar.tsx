@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, RotateCw, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, LoaderCircle, MousePointer2, RotateCw, TriangleAlert, X } from 'lucide-react'
 import type { BrowserTabState } from '@shared/ipc'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
@@ -38,6 +38,16 @@ export function BrowserToolbar({ tab }: { tab: BrowserTabState }) {
         <AddressBar tab={tab} />
       </div>
 
+      {tab.activity && (
+        <div role="status" aria-live="polite" data-slot="browser-agent-status" title={`Agent browser · ${tab.activity.label}`}
+          className="flex max-w-40 shrink-0 items-center gap-1.5 rounded-full bg-indigo-400/10 px-2 py-1 text-xs text-indigo-400">
+          <MousePointer2 className="size-3 shrink-0" />
+          <span className="truncate">{tab.activity.label}</span>
+          {tab.activity.phase === 'running' ? <LoaderCircle className="size-3 shrink-0 animate-spin motion-reduce:animate-none" />
+            : tab.activity.phase === 'failed' ? <TriangleAlert className="size-3 shrink-0 text-destructive" />
+              : <Check className="size-3 shrink-0" />}
+        </div>
+      )}
       <BrowserMenu tab={tab} />
 
       {tab.loading && (

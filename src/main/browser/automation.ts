@@ -1,8 +1,9 @@
 import type { WebContents } from 'electron'
 import type { BrowserManager } from './browser-manager'
 import { hasTextScript, pageTextScript, prepareScript, scrollIntoViewScript, selectScript, snapshotScript } from './page-scripts'
+import { AUTOMATION_WORLD, BrowserVisualization } from './visualization'
 
-const WORLD_ID = 1999
+const WORLD_ID = AUTOMATION_WORLD
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 type Body = Record<string, any>
@@ -49,10 +50,36 @@ function parseChord(chord: string): { spec: KeySpec; modifiers: number } {
 
 export class BrowserAutomation {
   private readonly attached = new WeakSet<WebContents>()
+  private readonly visual: BrowserVisualization
 
-  constructor(private readonly browser: BrowserManager) {}
+  constructor(private readonly browser: BrowserManager) {
+    this.visual = new BrowserVisualization(browser)
+  }
 
   async handle(action: string, body: Body): Promise<unknown> {
+    if (action === 'tabs') return this.perform(action, body)
+    if (!['open', 'history', 'snapshot', 'click', 'type', 'fill', 'select', 'press', 'scroll', 'wait', 'text', 'screenshot', 'evaluate'].includes(action)) {
+      throw new Error(`Unknown browser action: ${action}`)
+    }
+    let id: string
+    if (action === 'open') {
+      if (!String(body.url ?? '').trim()) throw new Error('url is required')
+      id = body.tabId && this.browser.has(body.tabId) ? body.tabId
+        : (!body.newTab && this.browser.automationTarget()) || this.browser.create()
+    } else id = this.target(body.tabId).id
+    this.browser.reveal(id)
+    this.visual.start(id, action)
+    let succeeded = false
+    try {
+      const result = await this.perform(action, { ...body, tabId: id })
+      succeeded = true
+      return result
+    } finally {
+      this.visual.finish(id, succeeded)
+    }
+  }
+
+  private async perform(action: string, body: Body): Promise<unknown> {
     switch (action) {
       case 'tabs':
         return { tabs: this.browser.snapshot().tabs.map(({ id, url, title, loading }) => ({ id, url, title, loading })), activeId: this.browser.snapshot().activeId }
@@ -169,20 +196,19 @@ export class BrowserAutomation {
   }
 
   private async mouseClick(wc: WebContents, x: number, y: number, clickCount = 1) {
-    const zoom = wc.getZoomFactor()
-    const px = x * zoom
-    const py = y * zoom
-    await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: px, y: py })
+    // CDP and DOM rectangles both use viewport CSS pixels, including at page zoom.
+    await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y })
     for (let i = 1; i <= clickCount; i++) {
-      await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mousePressed', x: px, y: py, button: 'left', buttons: 1, clickCount: i })
-      await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x: px, y: py, button: 'left', buttons: 0, clickCount: i })
+      await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: i })
+      await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: i })
+      this.visual.update(wc, { kind: 'click', x, y })
     }
   }
 
   private async click(body: Body) {
     const { id, wc } = this.target(body.tabId)
     const before = wc.getURL()
-    const info = await this.run<{ x: number; y: number }>(wc, prepareScript(String(body.ref), 'click'))
+    const info = await this.prepare(wc, String(body.ref))
     await this.mouseClick(wc, info.x, info.y, body.double ? 2 : 1)
     return { tabId: id, clicked: body.ref, ...(await this.settle(wc, before)) }
   }
@@ -194,8 +220,14 @@ export class BrowserAutomation {
     await this.cdp(wc, 'Input.dispatchKeyEvent', { type: 'keyUp', ...base })
   }
 
+  private async prepare(wc: WebContents, ref: string) {
+    const info = await this.run<{ x: number; y: number; width: number; height: number; editable: boolean; tag: string; type: string; checked: boolean }>(wc, prepareScript(ref, 'click'))
+    this.visual.update(wc, { kind: 'target', x: info.x, y: info.y, width: info.width, height: info.height })
+    return info
+  }
+
   private async typeInto(wc: WebContents, ref: string, text: string) {
-    const info = await this.run<{ x: number; y: number; editable: boolean }>(wc, prepareScript(ref, 'click'))
+    const info = await this.prepare(wc, ref)
     if (!info.editable) throw new Error(`Element ${ref} is not a text field.`)
     await this.mouseClick(wc, info.x, info.y)
     await this.run(wc, prepareScript(ref, 'focus'))
@@ -215,7 +247,7 @@ export class BrowserAutomation {
     const { id, wc } = this.target(body.tabId)
     const results: string[] = []
     for (const field of (body.fields ?? []) as { ref: string; value: string }[]) {
-      const info = await this.run<{ tag: string; type: string; checked: boolean; x: number; y: number }>(wc, prepareScript(field.ref, 'click'))
+      const info = await this.prepare(wc, field.ref)
       if (info.tag === 'SELECT') {
         await this.run(wc, selectScript(field.ref, [field.value]))
       } else if (info.type === 'checkbox' || info.type === 'radio') {
@@ -231,6 +263,7 @@ export class BrowserAutomation {
 
   private async select(body: Body) {
     const { id, wc } = this.target(body.tabId)
+    await this.prepare(wc, String(body.ref))
     const result = await this.run<{ selected: string[] }>(wc, selectScript(String(body.ref), body.values ?? []))
     return { tabId: id, ...result, ...(await this.settle(wc)) }
   }
@@ -244,14 +277,16 @@ export class BrowserAutomation {
 
   private async scroll(body: Body) {
     const { id, wc } = this.target(body.tabId)
+    this.visual.update(wc, { kind: 'scroll' })
     if (body.ref) {
       await this.run(wc, scrollIntoViewScript(String(body.ref)))
+      await this.prepare(wc, String(body.ref))
     } else {
       const [width, height] = await this.run<[number, number]>(wc, '[innerWidth, innerHeight]')
       const screens = Number(body.amount ?? 1)
       const deltaY = (body.direction === 'up' ? -1 : 1) * Math.round(screens * height * 0.85)
-      const zoom = wc.getZoomFactor()
-      await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round((width / 2) * zoom), y: Math.round((height / 2) * zoom), deltaX: 0, deltaY })
+      this.visual.update(wc, { kind: 'target', x: width / 2, y: height / 2 })
+      await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(width / 2), y: Math.round(height / 2), deltaX: 0, deltaY })
     }
     await sleep(300)
     const y = await this.run<number>(wc, 'Math.round(scrollY)')

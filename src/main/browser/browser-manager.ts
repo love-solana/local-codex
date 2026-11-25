@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, WebContentsView, session, type Session, type WebContents } from 'electron'
-import { IPC, type BrowserState, type BrowserTabState, type Fingerprint, type Viewport } from '@shared/ipc'
+import { IPC, type BrowserAgentActivity, type BrowserState, type BrowserTabState, type Fingerprint, type Viewport } from '@shared/ipc'
 import { toNavigableUrl } from './url'
 import { attachShortcuts } from '../shortcuts'
 
@@ -151,6 +151,13 @@ export class BrowserManager {
 
   has(id: string): boolean {
     return this.tabs.has(id)
+  }
+
+  setAgentActivity(id: string, activity: BrowserAgentActivity | null): void {
+    const tab = this.tabs.get(id)
+    if (!tab) return
+    tab.state.activity = activity
+    this.emit()
   }
 
   contents(id: string): WebContents | null {

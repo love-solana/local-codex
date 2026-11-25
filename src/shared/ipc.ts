@@ -55,6 +55,7 @@ export interface ServicesState {
 }
 
 export interface BrowserTabState {
+  activity?: BrowserAgentActivity | null
   projectId?: string | null
   id: string
   url: string
@@ -64,6 +65,14 @@ export interface BrowserTabState {
   canGoBack: boolean
   canGoForward: boolean
   error: string | null
+}
+
+export interface BrowserAgentActivity {
+  actionId: string
+  action: string
+  label: string
+  phase: 'running' | 'succeeded' | 'failed'
+  timestamp: number
 }
 
 export interface BrowserState {
