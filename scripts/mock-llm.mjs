@@ -59,6 +59,13 @@ const server = http.createServer(async (req, res) => {
     failures.set(text, count)
     if (count <= Number(forced[2])) { res.statusCode = Number(forced[1]); res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({ error: { message: `Scripted provider failure HTTP ${forced[1]}` } })) }
   }
+  if (text.includes('[[empty]]') || text.includes('[[truncate]]') || text.includes('[[output-limit]]')) {
+    res.setHeader('Content-Type', 'text/event-stream')
+    chunk(res, body.model, { role: 'assistant', content: '' })
+    if (!text.includes('[[empty]]')) chunk(res, body.model, { content: 'Partial progress before the interruption.' })
+    if (!text.includes('[[truncate]]')) chunk(res, body.model, {}, text.includes('[[output-limit]]') ? 'length' : 'stop')
+    return res.end('data: [DONE]\n\n')
+  }
   const decision = plan(body.messages)
   const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
   const toolCall = decision.tool && {

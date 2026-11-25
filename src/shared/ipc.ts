@@ -55,6 +55,7 @@ export interface ServicesState {
 }
 
 export interface BrowserTabState {
+  projectId?: string | null
   id: string
   url: string
   title: string

@@ -250,7 +250,7 @@ test('model recovery retries temporary failures, stops at five retries, and does
   const model = recoveringModel(fakeModel({ doGenerate: async () => { if (++calls < 3) throw transient; return { content: [] } } }), 'recovery-success', { delays: [0, 0, 0, 0, 0] })
   await model.doGenerate({})
   assert.equal(calls, 3)
-  assert.equal(recoveryState('recovery-success').phase, 'complete')
+  assert.equal(recoveryState('recovery-success').phase, 'working')
   calls = 0
   const exhausted = recoveringModel(fakeModel({ doGenerate: async () => { calls++; throw transient } }), 'recovery-exhausted', { delays: [0, 0, 0, 0, 0] })
   await assert.rejects(exhausted.doGenerate({}), /unavailable/)
@@ -293,4 +293,154 @@ test('model timeouts and cancellation stop cleanly and preserve the retry limit'
   controller.abort(new DOMException('Cancelled', 'AbortError'))
   await assert.rejects(pending, /Cancelled/)
   assert.equal(recoveryState('cancel-check').phase, 'cancelled')
+})
+
+
+const { transitionRecovery, RECOVERY_TRANSITIONS } = loadTs('src/shared/chat-errors.ts')
+const { createRecoveryFetch } = loadTs('src/renderer/src/features/chat/recovery-transport.ts')
+const { guardWorkflowStream, heartbeatStream } = loadTs('agent/src/lib/run-stream.ts')
+const eventBytes = (...chunks) => chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('')
+const answerChunks = [{ type: 'text-delta', id: 'answer', delta: 'Ready' }, { type: 'finish', finishReason: 'stop' }]
+const never = () => new Promise(() => {})
+const chatRequest = (requestId = 'matrix-request', signal) => ({ method: 'POST', body: JSON.stringify({ requestId, messages: [{ id: 'matrix-user', role: 'user' }] }), signal })
+
+// Failure matrix: each row must produce a bounded terminal state and one POST.
+const transportMatrix = [
+  ['normal answer', () => new Response(eventBytes(...answerChunks)), 'complete'],
+  ['truncated stream', () => new Response(eventBytes(answerChunks[0])), 'failed', 'protocol'],
+  ['empty EOF', () => new Response(''), 'failed', 'protocol'],
+  ['empty finish', () => new Response(eventBytes(answerChunks[1])), 'failed', 'protocol'],
+  ['output limit', () => new Response(eventBytes(answerChunks[0], { type: 'finish', finishReason: 'length' })), 'failed', 'limit'],
+  ['content filter', () => new Response(eventBytes({ type: 'finish', finishReason: 'content-filter' })), 'failed', 'permission'],
+  ['SSE provider error', () => new Response(eventBytes({ type: 'error', errorText: JSON.stringify({ category: 'context', title: 'Context full', message: 'context length exceeded', action: 'Start a new chat', retryable: false }) })), 'failed', 'context'],
+  ['invalid SSE JSON', () => new Response('data: {broken}\n\n'), 'failed', 'protocol'],
+  ['missing response body', () => new Response(null), 'failed', 'protocol'],
+  ['HTTP authentication', () => new Response(JSON.stringify({ error: 'Invalid API key' }), { status: 401 }), 'failed', 'authentication'],
+  ['HTTP context rejection', () => new Response('context length exceeded', { status: 400 }), 'failed', 'context'],
+  ['HTTP invalid history', () => new Response('Tool call must have a corresponding tool response', { status: 400 }), 'failed', 'history'],
+  ['HTTP provider failure', () => new Response('Service unavailable', { status: 503 }), 'failed', 'provider'],
+  ['headers hang ignoring abort', never, 'failed', 'timeout'],
+  ['body hangs ignoring abort', () => new Response(new ReadableStream({ pull: never, cancel: never })), 'failed', 'timeout'],
+  ['broken reader', () => new Response(new ReadableStream({ start(controller) { controller.error(new Error('connection terminated')) } })), 'failed', 'network'],
+]
+for (const [name, respond, phase, category] of transportMatrix) test(`transport matrix: ${name}`, { timeout: 2000 }, async () => {
+  const records = []
+  let posts = 0
+  const transport = createRecoveryFetch('http://agent', 'test-token', {
+    put: (_id, state) => records.push(state), headerTimeoutMs: 20, idleTimeoutMs: 20, runTimeoutMs: 1000, pollMs: 5,
+    fetch: async (url) => {
+      if (url.endsWith('/health')) return new Response('ok')
+      if (url.includes('/recovery/')) return new Response('null')
+      posts++; return respond()
+    },
+  })
+  try { await (await transport('http://agent/api/chat', chatRequest())).text(); assert.equal(phase, 'complete') }
+  catch (error) { assert.equal(phase, 'failed', error.message) }
+  assert.equal(records.at(-1).phase, phase)
+  if (category) assert.equal(records.at(-1).failure.category, category)
+  assert.equal(posts, 1)
+  assert.equal(records.at(-1).requestId, 'matrix-request')
+})
+
+test('recovery automaton: terminal states are immutable, only a new request resets them', () => {
+  for (const phase of ['complete', 'failed', 'cancelled']) {
+    const previous = { phase, attempt: 2, maxRetries: 5, requestId: 'old' }
+    for (const next of Object.keys(RECOVERY_TRANSITIONS)) assert.equal(transitionRecovery(previous, { ...previous, phase: next }), previous)
+    assert.equal(transitionRecovery(previous, { ...previous, requestId: 'new', phase: 'connecting' }).phase, 'connecting')
+  }
+})
+
+test('health reconnect is bounded and never sends an ambiguous POST again', { timeout: 2000 }, async () => {
+  const records = []
+  let health = 0, posts = 0
+  const transport = createRecoveryFetch('http://agent', '', { put: (_id, state) => records.push(state), retryDelays: [0, 0, 0, 0, 0], headerTimeoutMs: 10, fetch: async (url) => {
+    if (url.endsWith('/health')) { health++; throw new Error('network offline') }
+    posts++; return new Response('')
+  } })
+  await assert.rejects(transport('http://agent/api/chat', chatRequest()), /offline/)
+  assert.equal(health, 6); assert.equal(posts, 0)
+  assert.equal(records.at(-1).phase, 'failed'); assert.equal(records.at(-1).attempt, 5)
+})
+
+test('a failed workflow status interrupts a hanging response and stale polls cannot revive it', { timeout: 2000 }, async () => {
+  const records = []
+  const transport = createRecoveryFetch('http://agent', '', { put: (_id, state) => records.push(state), idleTimeoutMs: 500, pollMs: 2, fetch: async (url) => {
+    if (url.endsWith('/health')) return new Response('ok')
+    if (url.includes('/recovery/')) return new Response(JSON.stringify({ phase: 'failed', attempt: 5, maxRetries: 5, failure: { category: 'context', title: 'Context full', message: 'context length exceeded', action: 'Start a new chat', retryable: false } }))
+    return new Response(new ReadableStream({ pull: never }))
+  } })
+  await assert.rejects(async () => (await transport('http://agent/api/chat', chatRequest())).text(), /context length/)
+  assert.equal(records.at(-1).phase, 'failed'); assert.equal(records.at(-1).failure.category, 'context')
+  await new Promise((resolve) => setTimeout(resolve, 15))
+  assert.equal(records.at(-1).phase, 'failed')
+})
+
+test('user cancellation ends a hanging stream promptly without relabeling it as failure', { timeout: 2000 }, async () => {
+  const records = []
+  const controller = new AbortController()
+  const transport = createRecoveryFetch('http://agent', '', { put: (_id, state) => records.push(state), fetch: async (url) => url.endsWith('/health') ? new Response('ok') : url.includes('/recovery/') ? new Response('null') : new Response(new ReadableStream({ pull: never, cancel: never })) })
+  const response = await transport('http://agent/api/chat', chatRequest('cancel-request', controller.signal))
+  const reading = response.text()
+  controller.abort(new DOMException('User cancelled', 'AbortError'))
+  await assert.rejects(reading, /cancelled/)
+  assert.equal(records.at(-1).phase, 'cancelled')
+})
+
+test('hard model deadlines work even when providers and reader cancellation ignore abort', { timeout: 2000 }, async () => {
+  const generate = recoveringModel(fakeModel({ doGenerate: never }), 'uncooperative-generate', { timeoutMs: 10, maxRetries: 0 })
+  await assert.rejects(generate.doGenerate({}), /timeout/i)
+  const streaming = recoveringModel(fakeModel({ doStream: async () => ({ stream: new ReadableStream({ pull: never, cancel: never }) }) }), 'uncooperative-stream', { timeoutMs: 10, maxRetries: 0 })
+  await assert.rejects(consume((await streaming.doStream({})).stream), /timeout/i)
+  assert.equal(recoveryState('uncooperative-stream').phase, 'failed')
+})
+
+test('workflow failure wins over an apparent finish event and preserves the original error cause', { timeout: 2000 }, async () => {
+  let rejectRun
+  const completion = new Promise((_, reject) => { rejectRun = reject })
+  const states = []
+  const source = new ReadableStream({ start(controller) { controller.enqueue({ type: 'start' }); controller.enqueue({ type: 'finish' }); controller.close() } })
+  const reading = consume(guardWorkflowStream(source, completion, (state) => states.push(state)))
+  rejectRun(Object.assign(new Error('Workflow run failed'), { cause: new Error('context length exceeded') }))
+  const chunks = await reading
+  assert.ok(chunks.some((chunk) => chunk.type === 'error' && chunk.errorText.includes('context')))
+  assert.equal(chunks.some((chunk) => chunk.type === 'finish'), false)
+  assert.equal(states.at(-1).phase, 'failed')
+})
+
+test('completed workflows with a stuck output stream fail with a bounded drain timeout', { timeout: 2000 }, async () => {
+  const states = []
+  const chunks = await consume(guardWorkflowStream(new ReadableStream({ pull: never, cancel: never }), Promise.resolve(), (state) => states.push(state), 10))
+  assert.ok(chunks.some((chunk) => chunk.type === 'error'))
+  assert.equal(states.at(-1).failure.category, 'protocol')
+})
+
+test('heartbeats allow long tools without masking a connection that stops sending bytes', { timeout: 2000 }, async () => {
+  const records = []
+  const source = new ReadableStream({ start(controller) { setTimeout(() => { controller.enqueue(new TextEncoder().encode(eventBytes(...answerChunks))); controller.close() }, 50) } })
+  const transport = createRecoveryFetch('http://agent', '', { put: (_id, state) => records.push(state), idleTimeoutMs: 20, headerTimeoutMs: 20, fetch: async (url) => url.endsWith('/health') ? new Response('ok') : url.includes('/recovery/') ? new Response('null') : new Response(heartbeatStream(source, 5)) })
+  const result = await (await transport('http://agent/api/chat', chatRequest())).text()
+  assert.ok(result.includes('agent-alive'))
+  assert.equal(records.at(-1).phase, 'complete')
+})
+
+
+test('a finish marker followed by endless heartbeats reaches a terminal error', { timeout: 2000 }, async () => {
+  const states = []
+  const source = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode(eventBytes(...answerChunks))) }, cancel: never })
+  const transport = createRecoveryFetch('http://agent', '', { put: (_id, state) => states.push(state), finishTimeoutMs: 15, idleTimeoutMs: 200, fetch: async (url) => url.endsWith('/health') ? new Response('ok') : url.includes('/recovery/') ? new Response('null') : new Response(heartbeatStream(source, 5)) })
+  await assert.rejects(async () => (await transport('http://agent/api/chat', chatRequest())).text(), /timeout/)
+  assert.equal(states.at(-1).phase, 'failed')
+})
+
+test('a broken HTTP stream reports its saved provider cause, not a generic network error', { timeout: 2000 }, async () => {
+  const states = []
+  let polls = 0
+  const transport = createRecoveryFetch('http://agent', '', { put: (_id, state) => states.push(state), pollMs: 1000, fetch: async (url) => {
+    if (url.endsWith('/health')) return new Response('ok')
+    if (url.includes('/recovery/')) return new Response(JSON.stringify(++polls === 1 ? null : { phase: 'failed', attempt: 5, maxRetries: 5, failure: classifyChatError(new Error('context length exceeded')) }))
+    return new Response(new ReadableStream({ start(controller) { controller.error(new Error('network error')) } }))
+  } })
+  await assert.rejects(async () => (await transport('http://agent/api/chat', chatRequest())).text(), /context/)
+  assert.equal(states.at(-1).failure.category, 'context')
+  assert.equal(states.at(-1).attempt, 5)
 })

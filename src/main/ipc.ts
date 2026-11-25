@@ -38,9 +38,9 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
     return undefined
   }
 
-  handle(IPC.browser.create, (input) => browser.create(isString(input) ? input : undefined))
+  handle(IPC.browser.create, (input, projectId) => browser.create(isString(input) ? input : undefined, isString(projectId) ? projectId : projectId === null ? null : undefined))
   handle(IPC.browser.close, withId((id) => browser.close(id)))
-  handle(IPC.browser.activate, (id) => browser.activate(isString(id) ? id : null))
+  handle(IPC.browser.activate, (id, projectId) => browser.activate(isString(id) ? id : null, isString(projectId) ? projectId : projectId === null ? null : undefined))
   handle(IPC.browser.navigate, (id, input) => {
     if (isString(id) && isString(input)) browser.navigate(id, input)
   })
@@ -80,7 +80,7 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
   })
   handle(IPC.files.read, async (root, relative) => {
     const target = await projectTarget(root, relative)
-    if ((await stat(target)).size > 1024 * 1024) throw new Error('Preview is limited to files up to 1 MB.')
+    if ((await stat(target)).size > 10*1024 * 1024) throw new Error('Preview is limited to files up to 10 MB.')
     const content = await readFile(target, 'utf8')
     if (content.includes('\0')) throw new Error('Binary files cannot be previewed.')
     return content

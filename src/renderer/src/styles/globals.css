@@ -161,7 +161,28 @@
 
 @custom-variant data-closed (&:where([data-state="closed"], [data-closed]:not([data-closed="false"])));
 
-/* GitHub-style diff surfaces keep source text neutral and use quiet backgrounds. */
+/* Shared editor palette for file previews, Markdown fences and Git diffs. */
+.source-code { background: #fafafa; color: #24292f; tab-size: 4; text-align: left; }
+.source-line { min-height: 1.5rem; }
+.source-line-number { display: inline-block; position: sticky; left: 0; width: 4.5em; padding-right: 1.5em; color: #737c89; background: inherit; text-align: right; user-select: none; }
+.source-code .token.comment, .source-code .token.prolog { color: #6a737d; font-style: italic; }
+.source-code .token.keyword, .source-code .token.tag { color: #cf222e; }
+.source-code .token.string, .source-code .token.char, .source-code .token.attr-value { color: #116329; }
+.source-code .token.function, .source-code .token.class-name { color: #8250df; }
+.source-code .token.number, .source-code .token.boolean, .source-code .token.constant { color: #0550ae; }
+.source-code .token.operator, .source-code .token.punctuation { color: #57606a; }
+.source-code .token.property, .source-code .token.attr-name, .source-code .token.builtin { color: #953800; }
+.dark .source-code { background: #181818; color: #e1e4e8; }
+.dark .source-line-number { color: #858b98; }
+.dark .source-code .token.comment, .dark .source-code .token.prolog { color: #83918a; }
+.dark .source-code .token.keyword, .dark .source-code .token.tag { color: #ff656f; }
+.dark .source-code .token.string, .dark .source-code .token.char, .dark .source-code .token.attr-value { color: #a5ef70; }
+.dark .source-code .token.function, .dark .source-code .token.class-name { color: #c792ea; }
+.dark .source-code .token.number, .dark .source-code .token.boolean, .dark .source-code .token.constant { color: #72d5ff; }
+.dark .source-code .token.operator, .dark .source-code .token.punctuation { color: #aab2bf; }
+.dark .source-code .token.property, .dark .source-code .token.attr-name, .dark .source-code .token.builtin { color: #ffba7a; }
+
+/* GitHub-style diff surfaces retain addition/removal and word-level markers. */
 .diff-added { background: #dafbe1; }
 .diff-removed { background: #ffebe9; }
 .diff-added .diff-gutter { background: #aceebb; color: #1a7f37; }

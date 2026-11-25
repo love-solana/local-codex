@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import type { DiffLine, FileChangeResult } from '@shared/tool-results'
 import { cn } from '@/lib/utils'
+import { CodeLine, tokenizeCode } from '@/components/code/source-code'
 
 function changedSpan(text: string, other?: string) {
   if (other === undefined) return { before: text, changed: '', after: '' }
@@ -14,6 +15,19 @@ function changedSpan(text: string, other?: string) {
 
 export function DiffView({ change, view }: { change: FileChangeResult; view: 'diff' | 'file' }) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
+  const highlighted = useMemo(() => {
+    // Tokenize each complete side so multiline strings/comments retain their grammar.
+    const before = tokenizeCode(change.lines.filter((line) => line.type !== 'added').map((line) => line.text).join('\n'), change.path)
+    const after = tokenizeCode(change.lines.filter((line) => line.type !== 'removed').map((line) => line.text).join('\n'), change.path)
+    let oldIndex = 0
+    let newIndex = 0
+    return change.lines.map((line) => {
+      const tokens = line.type === 'removed' ? before[oldIndex] : after[newIndex]
+      if (line.type !== 'added') oldIndex++
+      if (line.type !== 'removed') newIndex++
+      return tokens ?? [{ types: ['plain'], content: line.text }]
+    })
+  }, [change.lines, change.path])
   const groups = useMemo(() => {
     const groups: { start: number; lines: DiffLine[]; hidden: boolean }[] = []
     let i = 0
@@ -49,7 +63,7 @@ export function DiffView({ change, view }: { change: FileChangeResult; view: 'di
     }
     return pairs
   }, [change.lines])
-  return <div role="region" aria-label={`${change.path} ${view}`} className="diff-view min-w-full w-max py-1 font-mono text-xs leading-6">
+  return <div dir="ltr" role="region" aria-label={`${change.path} ${view}`} className="source-code diff-view min-w-full w-max py-1 font-mono text-xs leading-6">
     {groups.map((group) => group.hidden && !expanded.has(group.start) ? <button key={group.start} className="diff-gap block w-full px-3 py-1 text-start text-[11px] text-muted-foreground hover:text-foreground" onClick={() => setExpanded((prev) => new Set(prev).add(group.start))}>{group.lines.length} unmodified lines · expand</button> : <Fragment key={group.start}>{group.lines.map((line, offset) => {
       if (view === 'file' && line.type === 'removed') return null
       const span = changedSpan(line.text, view === 'diff' ? pairs.get(group.start + offset) : undefined)
@@ -57,7 +71,7 @@ export function DiffView({ change, view }: { change: FileChangeResult; view: 'di
         {view === 'diff' && <span className="diff-gutter w-10 shrink-0 select-none pr-2 text-right text-muted-foreground">{line.oldLine}</span>}
         <span className="diff-gutter w-10 shrink-0 select-none pr-2 text-right text-muted-foreground">{line.newLine}</span>
         <span className="diff-gutter w-5 shrink-0 select-none text-center">{view === 'diff' ? line.type === 'added' ? '+' : line.type === 'removed' ? '−' : '' : ''}</span>
-        <pre className="pr-6 whitespace-pre">{span.before}<span className={span.changed ? 'diff-word rounded-[2px]' : undefined}>{span.changed}</span>{span.after}{!line.text && ' '}</pre>
+        <pre className="pr-6 whitespace-pre"><CodeLine tokens={highlighted[group.start + offset]} changed={span.changed ? { start: span.before.length, end: span.before.length + span.changed.length } : undefined} />{!line.text && ' '}</pre>
         {line.noNewline && <span className="pr-3 text-[10px] text-muted-foreground">No final newline</span>}
       </div>
     })}</Fragment>)}

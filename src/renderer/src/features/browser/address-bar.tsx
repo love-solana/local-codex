@@ -19,10 +19,10 @@ export function AddressBar({ tab }: { tab: BrowserTabState }) {
   }, [tab.url, tab.id, focused])
 
   useEffect(() => {
-    if (focusToken === 0) return
+    if (focusToken === 0 || useWorkspace.getState().activeId !== tab.id) return
     inputRef.current?.focus()
     inputRef.current?.select()
-  }, [focusToken])
+  }, [focusToken, tab.id])
 
   const secure = tab.url.startsWith('https://')
   const Icon = focused || !tab.url ? Search : secure ? Lock : Globe

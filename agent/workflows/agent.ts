@@ -4,6 +4,7 @@ import { getWritable } from 'workflow'
 import { TOOL_DEFS, toolNamesFor, type ToolContext, type ToolDef } from '../src/lib/tool-defs'
 import { ProviderModel } from './model'
 import { callMcpToolStep, listMcpToolsStep, runToolStep } from './steps'
+import { finishFailure } from '../../src/shared/chat-errors'
 
 export interface AgentRunInput {
   messages: ModelMessage[]
@@ -72,6 +73,11 @@ export async function agentWorkflow(input: AgentRunInput): Promise<AgentRunOutpu
     messages: input.messages,
     writable: getWritable<ModelCallStreamPart>()
   })
+
+  if ('error' in result) throw result.error ?? new Error('Provider ended the response with finish reason: error.')
+  const failure = finishFailure(result.finishReason)
+  if (failure) throw failure
+  if (result.steps.length >= (input.maxSteps ?? 60) && result.finishReason === 'tool-calls') throw new Error('Agent step limit reached before a final response.')
 
   const lastText = [...result.steps].reverse().find((s) => s.text)?.text ?? ''
   return { text: lastText, messages: result.messages }

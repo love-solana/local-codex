@@ -58,16 +58,17 @@ try {
   const project = await call(urls.backend, '/projects', 'POST', { name: 'No Git project', path: projectPath })
   const config = { provider, project, services: { uiToken: ui, backendUrl: urls.backend, agentUrl: urls.agent, workerUrl: urls.worker, services: Object.entries(urls).map(([name, url]) => ({ name, label: name, state: 'running', url })) } }
   vite = await createServer({
-    configFile: false, root,
+    configFile: false, root, cacheDir: path.join(root, "out/changes-verification/vite-cache"),
     resolve: { alias: { '@': path.join(root, 'src/renderer/src'), '@shared': path.join(root, 'src/shared') } },
     plugins: [react(), tailwindcss(), { name: 'integration-fixture', configureServer(server) {
       server.middlewares.use('/integration-config', (_req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(config)) })
       server.middlewares.use('/integration', async (_req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(await server.transformIndexHtml('/integration', '<!doctype html><html><head><title>Chat integration</title></head><body><div id="root"></div><script type="module" src="/scripts/fixtures/chat-platform.tsx"></script></body></html>')) })
-    } }], server: { host: '127.0.0.1', port: 0 },
+    } }], server: { host: '127.0.0.1', port: 0, watch: { ignored: ['**/out/**', '**/.output/**'] } },
   })
   await vite.listen()
   browser = await chromium.launch({ executablePath: process.env.TOOL_UI_BROWSER || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
   page = await browser.newPage({ viewport: { width: 1600, height: 1000 } })
+  page.setDefaultTimeout(25000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/integration`)
@@ -168,6 +169,17 @@ try {
   const safeEvents = safeRetry.split('\n').filter((line) => line.startsWith('data: {')).map((line) => JSON.parse(line.slice(6)))
   assert.equal(safeEvents.filter((event) => event.type === 'tool-input-available' && event.toolName === 'write_file').length, 1, 'Provider retries must not replay a completed file tool')
   assert.equal(await readFile(path.join(projectPath, 'once.txt'), 'utf8'), 'execute once')
+  // Durable agent failures must produce error chunks rather than a false finish.
+  for (const [requestId, prompt, expected] of [
+    ['durable-auth-failure', '[[fail:401:999]] durable auth', /authentication/],
+    ['durable-output-limit', '[[output-limit]] durable limit', /limit/],
+  ]) {
+    const failedRun = await call(urls.agent, '/api/chat', 'POST', { mode: 'agent', autoApprove: true, projectId: project.id, providerId: provider.id, modelId: 'mock-agent', requestId, messages: [{ id: requestId + '-user', role: 'user', parts: [{ type: 'text', text: prompt }] }] })
+    const chunks = failedRun.split('\n').filter((line) => line.startsWith('data: {')).map((line) => JSON.parse(line.slice(6)))
+    assert.ok(chunks.some((chunk) => chunk.type === 'error' && expected.test(chunk.errorText)), failedRun)
+    assert.equal(chunks.some((chunk) => chunk.type === 'finish'), false)
+    assert.equal((await call(urls.agent, '/api/chat/recovery/' + requestId)).phase, 'failed')
+  }
   // Provider recovery is observable in the production UI, without replaying tools.
   const composer = page.getByPlaceholder('Ask anything, or tell the agent what to do')
   await composer.fill('[[fail:503:2]] recover temporarily')
@@ -204,6 +216,26 @@ try {
   await composer.fill('Healthy after failure')
   await composer.press('Enter')
   await page.getByText('Echo: Healthy after failure', { exact: true }).waitFor()
+  // Reproduce silent completion and interrupted output through the real UI.
+  for (const [prompt, title] of [
+    ['[[empty]] no final answer', 'The response did not complete'],
+    ['[[truncate]] connection ends early', 'The response did not complete'],
+    ['[[output-limit]] token limit', 'The agent reached a run limit'],
+  ]) {
+    const prior = await page.evaluate(async () => Object.keys((await import('/src/renderer/src/features/chat/recovery.tsx')).useRecovery.getState().records).length)
+    await composer.fill(prompt); await composer.press('Enter')
+    await waitFor(async () => {
+      const records = await page.evaluate(async () => Object.values((await import('/src/renderer/src/features/chat/recovery.tsx')).useRecovery.getState().records))
+      return records.length > prior && records.at(-1)?.phase === 'failed'
+    }, 'interrupted response error')
+    await page.getByText(title, { exact: true }).last().waitFor()
+    await page.getByRole('button', { name: 'Send message', exact: true }).waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Cancel', exact: true }).count(), 0)
+    assert.equal(await page.locator('[data-slot="chat-recovery-notice"]').count(), 0)
+  }
+  await page.screenshot({ path: path.join(screenshotDir, 'explicit-interrupted-run-error.png'), animations: 'disabled' })
+  await composer.fill('Healthy after interrupted responses'); await composer.press('Enter')
+  await page.getByText('Echo: Healthy after interrupted responses', { exact: true }).waitFor()
   const saved = await call(urls.agent, `/api/projects/${project.id}/changes`)
   assert.ok(saved.entries.some((e) => e.path === 'stream_images.py' && e.operation === 'edited'))
   assert.equal(await stat(path.join(projectPath, '.git')).catch(() => null), null)
@@ -238,7 +270,7 @@ try {
   await writeFile(path.join(gitRoot, 'src/review.ts'), 'export const value = "worktree";\n' + '// unchanged context\n'.repeat(12))
   await writeFile(path.join(gitRoot, 'src/new.ts'), 'export const added = true;\n')
   const gitProject = await call(urls.backend, '/projects', 'POST', { name: 'Git review test', path: gitRoot })
-  await page.evaluate(async (id) => { const { useChatPrefs, useChatData } = await import('/src/renderer/src/features/chat/chat-store.ts'); await useChatData.getState().loadProjects(); useChatPrefs.getState().setProjectId(id) }, gitProject.id)
+  await page.evaluate(async (id) => { const { useChatPrefs, useChatData } = await import('/src/renderer/src/features/chat/chat-store.ts'); await useChatData.getState().loadProjects(); useChatPrefs.getState().setProjectId(id); (await import('/src/renderer/src/features/workspace/store.ts')).useWorkspace.getState().openTool('changes') }, gitProject.id)
   await waitFor(async () => !(await page.getByRole('combobox', { name: 'Review scope' }).locator('option[value="staged"]').getAttribute('disabled')), 'Git scopes enabled')
   await page.getByRole('combobox', { name: 'Review scope' }).selectOption('staged')
   await page.getByRole('region', { name: 'src/review.ts diff' }).waitFor()

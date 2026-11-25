@@ -1,5 +1,6 @@
+import { FileTypeIcon } from '@/components/code/file-type-icon'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, FileCode2, GitCompare, Loader2, Files, RefreshCw, Search } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, GitCompare, Loader2, Files, RefreshCw, Search } from 'lucide-react'
 import type { FileChangeResult, GitReviewInfo, ProjectChangesResponse, ReviewResponse } from '@shared/tool-results'
 import { aggregateChanges, lastTurnChanges } from '@shared/review'
 import { cn } from '@/lib/utils'
@@ -16,7 +17,7 @@ const SCOPES = [
   ['last-turn', 'Last Turn'], ['history', 'All tracked changes'], ['uncommitted', 'Uncommitted'], ['unstaged', 'Unstaged'], ['staged', 'Staged'], ['committed', 'Committed'], ['branch', 'Branch'],
 ] as const
 
-export function ChangesPanel() {
+export function ChangesPanel({ active = true }: { active?: boolean }) {
   const state = useChanges()
   const [query, setQuery] = useState('')
   const [treeVisible, setTreeVisible] = useState(true)
@@ -35,7 +36,7 @@ export function ChangesPanel() {
   }, [state.projectId])
 
   useEffect(() => {
-    if (!state.projectId) return
+    if (!active || !state.projectId) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
     const load = async () => {
@@ -48,7 +49,7 @@ export function ChangesPanel() {
     }
     void load()
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [state.projectId, state.scope, commit, refresh, gitScope])
+  }, [state.projectId, state.scope, commit, refresh, gitScope, active])
 
   const tracked = useMemo(() => state.entries.filter((entry) => entry.projectPath === state.projectPath), [state.entries, state.projectPath])
   const entries = useMemo(() => {
@@ -67,8 +68,8 @@ export function ChangesPanel() {
   const refreshAll = async () => {
     setRefresh((value) => value + 1)
     if (!state.projectId) return
-    try { const response = await agentApi<ProjectChangesResponse>(`/api/projects/${state.projectId}/changes`); useChanges.getState().receive(state.projectId, response) }
-    catch (error) { useChanges.getState().fail(state.projectId, (error as Error).message) }
+    try { const response = await agentApi<ProjectChangesResponse>(`/api/projects/${state.projectId}/changes`); state.receive(state.projectId, response) }
+    catch (error) { state.fail(state.projectId, (error as Error).message) }
   }
   return <div className="flex min-h-0 flex-1 flex-col">
     <header data-slot="changes-toolbar" className="flex min-h-12 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
@@ -92,7 +93,7 @@ export function ChangesPanel() {
           const key = entry.id ?? entry.path
           const isClosed = closed.has(key)
           return <section key={key} ref={(element) => { if (element) refs.current.set(key, element); else refs.current.delete(key) }} className="scroll-mt-0 border-b">
-            <button onClick={() => setClosed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })} aria-expanded={!isClosed} aria-label={`Toggle diff for ${entry.path}`} className="sticky top-0 z-10 flex w-full items-center gap-2 border-b bg-panel px-3 py-2 text-start text-xs">{isClosed ? <ChevronRight className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}<FileCode2 className="size-3.5 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1 truncate font-medium" title={`${entry.projectPath}/${entry.path}`}>{entry.path}</span><ChangeCounts added={entry.added} removed={entry.removed} /></button>
+            <button onClick={() => setClosed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })} aria-expanded={!isClosed} aria-label={`Toggle diff for ${entry.path}`} className="sticky top-0 z-10 flex w-full items-center gap-2 border-b bg-panel px-3 py-2 text-start text-xs">{isClosed ? <ChevronRight className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}<FileTypeIcon name={entry.path} /><span className="min-w-0 flex-1 truncate font-medium" title={`${entry.projectPath}/${entry.path}`}>{entry.path}</span><ChangeCounts added={entry.added} removed={entry.removed} /></button>
             {!isClosed && <DiffView change={entry} view="diff" />}
           </section>
         })}

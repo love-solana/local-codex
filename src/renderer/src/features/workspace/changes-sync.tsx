@@ -2,13 +2,12 @@ import { useEffect } from 'react'
 import type { ProjectChangesResponse } from '@shared/tool-results'
 import { agentApi } from '@/lib/services'
 import { useChatPrefs } from '@/features/chat/chat-store'
-import { useChanges } from './changes-store'
+import { getProjectChangesStore } from './changes-store'
 
 export function ProjectChangesSync({ enabled }: { enabled: boolean }) {
   const projectId = useChatPrefs((s) => s.projectId)
   useEffect(() => {
-    const store = useChanges.getState
-    store().selectProject(projectId)
+    const store = getProjectChangesStore(projectId).getState
     if (!enabled || !projectId) return
     let cancelled = false
     let cursor = 0

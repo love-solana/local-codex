@@ -1,11 +1,15 @@
 import { useState } from 'react'
 import { Globe, Search } from 'lucide-react'
 import { useWorkspace } from '@/features/workspace/store'
+import { useWorkspaceProjectId } from '@/features/workspace/project-context'
+
+const EMPTY_RECENTS: { url: string; title: string }[] = []
 
 export function NewTabPage({ tabId }: { tabId: string }) {
   const [input, setInput] = useState('')
   const [error, setError] = useState('')
-  const recents = useWorkspace((s) => s.recentUrls)
+  const projectId = useWorkspaceProjectId()
+  const recents = useWorkspace((s) => s.projectId === projectId ? s.recentUrls : s.parked[projectId ?? '__no_project__']?.recentUrls ?? EMPTY_RECENTS)
   const navigate = (url: string) => { setError(''); void window.desktop.browser.navigate(tabId, url).catch((cause) => setError(cause.message)) }
   return <div className="min-h-0 flex-1 overflow-auto"><div className="mx-auto flex max-w-xl flex-col gap-7 px-7 pt-20">
     <form onSubmit={(event) => { event.preventDefault(); if (input.trim()) navigate(input) }} className="flex items-center gap-2 rounded-full border bg-muted/50 px-4 py-2.5"><Search className="size-4 text-muted-foreground" /><input aria-label="Browser search or URL" placeholder="Search or enter URL…" value={input} onChange={(event) => setInput(event.target.value)} className="min-w-0 flex-1 bg-transparent text-sm outline-none" /></form>

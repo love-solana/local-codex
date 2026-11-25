@@ -25,7 +25,8 @@ import { gitReviewInfo, readGitReview } from './lib/git-review'
 import { aggregateChanges, lastTurnChanges } from '../../src/shared/review'
 import type { ReviewScope } from '../../src/shared/tool-results'
 import { chatErrorText, classifyChatError } from '../../src/shared/chat-errors'
-import { recoveryState } from './lib/model-recovery'
+import { recoveryState, updateRecovery } from './lib/model-recovery'
+import { guardWorkflowStream, heartbeatStream } from './lib/run-stream'
 
 registerModelResolver()
 
@@ -147,8 +148,8 @@ interface ChatBody {
 async function chatContext(body: ChatBody) {
   const [selection, project, settings] = await Promise.all([
     resolveModel(body.providerId, body.modelId),
-    body.projectId ? getProject(body.projectId).catch(() => null) : null,
-    getSettings().catch(() => ({}) as Record<string, unknown>)
+    body.projectId ? getProject(body.projectId) : null,
+    getSettings()
   ])
   const ctx: ToolContext = {
     projectId: project?.id ?? null,
@@ -209,27 +210,28 @@ app.post('/api/chat', async (c) => {
       }
     ])
     const response = createUIMessageStreamResponse({
-      stream: run.readable.pipeThrough(createModelCallToUIChunkTransform()),
+      stream: guardWorkflowStream(run.readable.pipeThrough(createModelCallToUIChunkTransform()), run.returnValue, (state) => updateRecovery(ctx.requestId, state)),
       headers: { 'x-workflow-run-id': run.runId }
     })
     return new Response(
-      withCancel(response.body!, () => void run.cancel().catch(() => {})),
+      heartbeatStream(withCancel(response.body!, () => { updateRecovery(ctx.requestId, { phase: 'cancelled', attempt: 0, maxRetries: 0 }); void run.cancel().catch(() => {}) })),
       { status: response.status, headers: response.headers }
     )
   }
 
   const agent = await createChatAgent({ selection, ctx, instructions: instructions('chat', autoApprove), autoApprove })
-  return createAgentUIStreamResponse({
+  const response = await createAgentUIStreamResponse({
     agent,
     uiMessages: messages,
     abortSignal: c.req.raw.signal,
-    onError: chatErrorText,
+    onError: (error) => { updateRecovery(ctx.requestId, { phase: 'failed', attempt: 0, maxRetries: ctx.retryLimit ?? 5, failure: classifyChatError(error) }); return chatErrorText(error) },
     messageMetadata: ({ part }) => {
       if (part.type === 'start') return metadata
       if (part.type === 'finish') return { ...metadata, usage: part.totalUsage }
       return undefined
     }
   })
+  return new Response(heartbeatStream(response.body!), { status: response.status, headers: response.headers })
 })
 
 app.get('/api/chat/recovery/:id', (c) => c.json(recoveryState(c.req.param('id')) ?? null))
@@ -240,9 +242,9 @@ app.get('/api/chat/:runId/stream', async (c) => {
   const startIndex = Number(c.req.query('startIndex') ?? '0')
   const run = getRun(runId)
   return createUIMessageStreamResponse({
-    stream: run
+    stream: guardWorkflowStream(run
       .getReadable({ startIndex: 0 })
-      .pipeThrough(createModelCallToUIChunkTransform({ uiStartIndex: Number.isSafeInteger(startIndex) && startIndex > 0 ? startIndex : 0 })),
+      .pipeThrough(createModelCallToUIChunkTransform({ uiStartIndex: Number.isSafeInteger(startIndex) && startIndex > 0 ? startIndex : 0 })), run.returnValue, () => {}),
     headers: { 'x-workflow-run-id': runId }
   })
 })

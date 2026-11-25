@@ -1,11 +1,12 @@
+import { SourceCode } from '@/components/code/source-code'
+import { FileTypeIcon } from '@/components/code/file-type-icon'
 import { useEffect, useState } from 'react'
-import { ArrowLeft, FileCode2, Folder, RefreshCw } from 'lucide-react'
-import { useChatData, useChatPrefs } from '@/features/chat/chat-store'
+import { ArrowLeft, Folder, RefreshCw } from 'lucide-react'
+import { useWorkspaceProject } from './project-context'
 import type { ProjectFile } from '@shared/ipc'
 
 export function FilesPanel() {
-  const projectId = useChatPrefs((s) => s.projectId)
-  const project = useChatData((s) => s.projects.find((item) => item.id === projectId))
+  const project = useWorkspaceProject()
   const [directory, setDirectory] = useState('')
   const [entries, setEntries] = useState<ProjectFile[]>([])
   const [selected, setSelected] = useState<ProjectFile | null>(null)
@@ -28,6 +29,6 @@ export function FilesPanel() {
   if (!project) return <div className="grid flex-1 place-items-center p-6 text-sm text-muted-foreground">Select a project in chat to browse its files.</div>
   return <div className="flex min-h-0 flex-1 flex-col"><header className="flex h-10 shrink-0 items-center gap-2 border-b px-3 text-xs"><Folder className="size-4" /><span className="min-w-0 flex-1 truncate" title={project.path}>{project.name} / {directory}</span><button aria-label="Refresh files" className="rounded p-1.5 hover:bg-accent" onClick={() => setRefresh((value) => value + 1)}><RefreshCw className="size-3.5" /></button></header>
     {error && <p role="alert" className="px-3 py-2 text-xs text-destructive">{error}</p>}
-    <div className="flex min-h-0 flex-1"><aside className="w-[35%] min-w-36 max-w-72 overflow-auto border-r p-1">{directory && <button onClick={() => setDirectory(directory.split('/').slice(0, -1).join('/'))} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent"><ArrowLeft className="size-3.5" />Parent folder</button>}{entries.map((entry) => <button key={entry.path} title={entry.path} onClick={() => entry.directory ? setDirectory(entry.path) : setSelected(entry)} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent">{entry.directory ? <Folder className="size-3.5 shrink-0 text-muted-foreground" /> : <FileCode2 className="size-3.5 shrink-0 text-muted-foreground" />}<span className="truncate">{entry.name}</span></button>)}</aside><div className="min-w-0 flex-1 overflow-auto">{selected ? <><div className="sticky top-0 border-b bg-panel px-3 py-2 text-xs">{selected.path} · Read only</div><pre className="p-3 font-mono text-xs leading-5">{content}</pre></> : <p className="p-6 text-xs text-muted-foreground">Choose a file to preview.</p>}</div></div>
+    <div className="flex min-h-0 flex-1"><aside className="w-[35%] min-w-36 max-w-72 overflow-auto border-r p-1">{directory && <button onClick={() => setDirectory(directory.split('/').slice(0, -1).join('/'))} className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent"><ArrowLeft className="size-3.5" />Parent folder</button>}{entries.map((entry) => <button key={entry.path} title={entry.path} onClick={() => entry.directory ? setDirectory(entry.path) : setSelected(entry)} aria-pressed={selected?.path === entry.path} className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent ${selected?.path === entry.path ? "bg-accent" : ""}`}>{entry.directory ? <Folder className="size-3.5 shrink-0 text-muted-foreground" /> : <FileTypeIcon name={entry.name} />}<span className="truncate">{entry.name}</span></button>)}</aside><div className="min-w-0 flex-1 overflow-auto">{selected ? <><div className="sticky top-0 z-10 flex items-center gap-2 border-b bg-panel px-3 py-2 text-xs"><FileTypeIcon name={selected.name} /><span className="truncate">{selected.path}</span><span className="ml-auto shrink-0 text-muted-foreground">Read only</span></div><SourceCode code={content} language={selected.path} lineNumbers className="min-h-full py-3 pr-4" /></> : <p className="p-6 text-xs text-muted-foreground">Choose a file to preview.</p>}</div></div>
   </div>
 }

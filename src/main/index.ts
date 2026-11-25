@@ -7,7 +7,9 @@ import { registerIpc, unregisterIpc } from './ipc'
 import { ServiceSupervisor } from './services'
 import { attachShortcuts } from './shortcuts'
 
-if (!app.requestSingleInstanceLock()) app.quit()
+// A duplicate must stop before Chromium initializes the shared profile caches.
+// quit() is asynchronous and would let the rest of this module run during exit.
+if (!app.requestSingleInstanceLock()) app.exit(0)
 
 // Lets external CDP clients (e.g. the chrome-devtools-mcp server) attach to the built-in browser.
 const debugPort = process.env['EBB_REMOTE_DEBUGGING_PORT']

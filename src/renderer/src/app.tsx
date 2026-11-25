@@ -12,6 +12,7 @@ function useDesktopBindings(): void {
     const { browser, onShortcut } = window.desktop
     const store = useWorkspace.getState
     startServicesSync()
+    void browser.activate(null, store().projectId)
 
     const offState = browser.onState((state) => store().applyBrowserState(state))
     browser.getState().then((state) => {

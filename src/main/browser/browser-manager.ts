@@ -27,6 +27,7 @@ function browserSession(): Session {
 
 export class BrowserManager {
   private readonly tabs = new Map<string, Tab>()
+  private projectId: string | null = null
   private activeId: string | null = null
   private attachedId: string | null = null
   private viewport: Viewport = { rect: null, visible: false }
@@ -35,7 +36,7 @@ export class BrowserManager {
     win.on('closed', () => this.destroyAll())
   }
 
-  create(input?: string): string {
+  create(input?: string, projectId: string | null = this.projectId): string {
     const id = randomUUID()
     const view = new WebContentsView({
       webPreferences: {
@@ -51,6 +52,7 @@ export class BrowserManager {
       view,
       state: {
         id,
+        projectId,
         url: '',
         title: 'New tab',
         favicon: null,
@@ -62,7 +64,7 @@ export class BrowserManager {
     }
     this.tabs.set(id, tab)
     this.wire(tab)
-    this.activeId = id
+    if (projectId === this.projectId) this.activeId = id
 
     if (input) this.navigate(id, input)
     else this.sync()
@@ -79,8 +81,9 @@ export class BrowserManager {
     this.sync()
   }
 
-  activate(id: string | null): void {
-    if (id !== null && !this.tabs.has(id)) return
+  activate(id: string | null, projectId?: string | null): void {
+    if (projectId !== undefined) this.projectId = projectId
+    if (id !== null && (!this.tabs.has(id) || this.tabs.get(id)!.state.projectId !== this.projectId)) return
     this.activeId = id
     this.sync()
   }
@@ -163,13 +166,13 @@ export class BrowserManager {
   automationTarget(): string | null {
     const active = this.activeId ? this.tabs.get(this.activeId) : undefined
     if (active?.state.url) return active.state.id
-    const withPage = [...this.tabs.values()].filter((t) => t.state.url)
+    const withPage = [...this.tabs.values()].filter((t) => t.state.url && t.state.projectId === this.projectId)
     return withPage.at(-1)?.state.id ?? active?.state.id ?? null
   }
 
   /** Brings a tab to the front so the user can watch the agent work in it. */
   reveal(id: string): void {
-    if (this.activeId === id || !this.tabs.has(id)) return
+    if (this.activeId === id || !this.tabs.has(id) || this.tabs.get(id)!.state.projectId !== this.projectId) return
     this.activate(id)
   }
 
@@ -193,7 +196,7 @@ export class BrowserManager {
     }
 
     wc.setWindowOpenHandler(({ url }) => {
-      this.create(url)
+      this.create(url, state.projectId ?? null)
       return { action: 'deny' }
     })
     wc.on('did-start-loading', () => {
@@ -224,7 +227,7 @@ export class BrowserManager {
     const tab = this.activeId ? this.tabs.get(this.activeId) : undefined
     const { rect, visible } = this.viewport
 
-    if (!tab || !tab.state.url || !visible || !rect || rect.width <= 0 || rect.height <= 0) {
+    if (!tab || tab.state.projectId !== this.projectId || !tab.state.url || !visible || !rect || rect.width <= 0 || rect.height <= 0) {
       this.detach()
     } else {
       if (this.attachedId !== tab.state.id) {

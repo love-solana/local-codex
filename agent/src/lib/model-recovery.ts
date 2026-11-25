@@ -1,5 +1,5 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamPart } from '@ai-sdk/provider'
-import { classifyChatError, type RecoveryState } from '../../../src/shared/chat-errors'
+import { abortable, finishFailure, classifyChatError, transitionRecovery, type RecoveryState } from '../../../src/shared/chat-errors'
 
 const KEY = Symbol.for('ebb.modelRecovery')
 const globalStore = globalThis as typeof globalThis & { [KEY]?: Map<string, RecoveryState> }
@@ -7,7 +7,7 @@ const states = globalStore[KEY] ??= new Map()
 export function recoveryState(id: string) { return states.get(id) }
 export function updateRecovery(id: string | null | undefined, state: RecoveryState) {
   if (!id) return
-  states.set(id, state)
+  states.set(id, transitionRecovery(states.get(id), { ...state, requestId: id }))
   if (states.size > 200) states.delete(states.keys().next().value!)
 }
 const delay = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
@@ -48,7 +48,7 @@ export function recoveringModel(model: LanguageModelV4, requestId?: string | nul
       for (let count = 0; ; count++) {
         const current = attempt(params)
         set({ phase: 'connecting', attempt: count, maxRetries })
-        try { const result = await model.doGenerate(current.params); set({ phase: 'complete', attempt: count, maxRetries }); return result }
+        try { const result = await abortable(model.doGenerate(current.params), current.params.abortSignal); const failure = finishFailure(result.finishReason); if (failure) throw failure; set({ phase: 'working', attempt: count, maxRetries }); return result }
         catch (error) { const reason = current.params.abortSignal.aborted && !params.abortSignal?.aborted ? current.params.abortSignal.reason : error; await retry(reason, count, params.abortSignal) }
         finally { current.dispose() }
       }
@@ -59,7 +59,7 @@ export function recoveringModel(model: LanguageModelV4, requestId?: string | nul
       const open = async () => {
         for (;;) {
           set({ phase: 'connecting', attempt: count, maxRetries })
-          try { return await model.doStream(current.params) }
+          try { return await abortable(model.doStream(current.params), current.params.abortSignal) }
           catch (error) { const reason = current.params.abortSignal.aborted && !params.abortSignal?.aborted ? current.params.abortSignal.reason : error; current.dispose(); await retry(reason, count++, params.abortSignal); current = attempt(params) }
         }
       }
@@ -72,14 +72,14 @@ export function recoveringModel(model: LanguageModelV4, requestId?: string | nul
         async pull(controller) {
           for (;;) {
             try {
-              const { done, value } = await reader.read()
+              const { done, value } = await abortable(reader.read(), current.params.abortSignal)
               if (done) {
                 if (!finished) throw new Error('Provider connection ended before a finish event.')
-                current.dispose(); set({ phase: 'complete', attempt: count, maxRetries }); controller.close(); return
+                current.dispose(); set({ phase: 'working', attempt: count, maxRetries }); controller.close(); return
               }
               current.reset()
               if (value.type === 'error') throw value.error
-              if (value.type === 'finish') finished = true
+              if (value.type === 'finish') { const failure = finishFailure(value.finishReason); if (failure) throw failure; finished = true }
               const meta = value.type === 'stream-start' || value.type === 'response-metadata'
               if (meta && !meaningful) { buffered.push(value); continue }
               meaningful = true
@@ -90,14 +90,14 @@ export function recoveringModel(model: LanguageModelV4, requestId?: string | nul
               return
             } catch (error) {
               const reason = current.params.abortSignal.aborted && !params.abortSignal?.aborted ? current.params.abortSignal.reason : error
-              current.dispose(); await reader.cancel().catch(() => {})
+              current.cancel(); current.dispose(); void reader.cancel().catch(() => {})
               await retry(reason, count++, params.abortSignal, meaningful)
               current = attempt(params); buffered = []; finished = false
               reader = (await open()).stream.getReader()
             }
           }
         },
-        async cancel() { current.cancel(); current.dispose(); await reader.cancel().catch(() => {}); set({ phase: 'cancelled', attempt: count, maxRetries }) },
+        async cancel() { current.cancel(); current.dispose(); void reader.cancel().catch(() => {}); set({ phase: 'cancelled', attempt: count, maxRetries }) },
       })
       return { ...first, stream }
     },

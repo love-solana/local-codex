@@ -30,9 +30,9 @@ const api = {
   },
   platform: process.platform,
   browser: {
-    create: (input?: string): Promise<string> => ipcRenderer.invoke(IPC.browser.create, input),
+    create: (input?: string, projectId?: string | null): Promise<string> => ipcRenderer.invoke(IPC.browser.create, input, projectId),
     close: (id: string): Promise<void> => ipcRenderer.invoke(IPC.browser.close, id),
-    activate: (id: string | null): Promise<void> => ipcRenderer.invoke(IPC.browser.activate, id),
+    activate: (id: string | null, projectId?: string | null): Promise<void> => ipcRenderer.invoke(IPC.browser.activate, id, projectId),
     navigate: (id: string, input: string): Promise<void> =>
       ipcRenderer.invoke(IPC.browser.navigate, id, input),
     back: (id: string): Promise<void> => ipcRenderer.invoke(IPC.browser.back, id),

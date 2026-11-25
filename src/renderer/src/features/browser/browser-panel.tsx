@@ -4,7 +4,7 @@ import { BrowserToolbar } from './browser-toolbar'
 import { BrowserViewport } from './browser-viewport'
 import { NewTabPage } from './new-tab-page'
 
-export function BrowserPanel({ tab }: { tab: BrowserTabState }) {
+export function BrowserPanel({ tab, active = true }: { tab: BrowserTabState; active?: boolean }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <BrowserToolbar tab={tab} />
@@ -14,7 +14,7 @@ export function BrowserPanel({ tab }: { tab: BrowserTabState }) {
           <span className="truncate">{tab.error}</span>
         </div>
       )}
-      {tab.url ? <BrowserViewport /> : <NewTabPage tabId={tab.id} />}
+      {tab.url ? active && <BrowserViewport /> : <NewTabPage tabId={tab.id} />}
     </div>
   )
 }

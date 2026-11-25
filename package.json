@@ -18,6 +18,8 @@
     "smoke": "node scripts/smoke-services.mjs",
     "test:tools": "node --test scripts/tool-features.test.cjs",
     "test:tool-ui": "node scripts/tool-ui-smoke.mjs",
+    "test:code-preview": "node scripts/code-preview-smoke.mjs",
+    "test:recovery-e2e": "node scripts/recovery-e2e.mjs",
     "test:changes-e2e": "node scripts/changes-e2e.mjs",
     "test:workspace": "node scripts/workspace-e2e.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
@@ -63,6 +65,9 @@
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.1.0",
+    "prism-react-renderer": "^2.4.1",
+    "prismjs": "^1.30.0",
+    "react-icons": "^5.7.0"
   }
 }

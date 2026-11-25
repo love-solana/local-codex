@@ -53,6 +53,7 @@ export class BackendError extends Error {
 export async function backend<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   if (!env.backendUrl) throw new BackendError(503, 'Backend URL is not configured')
   const res = await fetch(`${env.backendUrl}${path}`, {
+    signal: AbortSignal.timeout(15_000),
     method: init.method ?? 'GET',
     headers: {
       Authorization: `Bearer ${env.internalToken}`,

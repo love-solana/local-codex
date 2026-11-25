@@ -4,11 +4,14 @@ import "@assistant-ui/react-markdown/styles/dot.css";
 
 import {
   type CodeHeaderProps,
+  type SyntaxHighlighterProps,
   MarkdownTextPrimitive,
   type MarkdownTextPrimitiveProps,
   memoizeMarkdownComponents,
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
+import { SourceCode } from "@/components/code/source-code";
+import { FileTypeIcon } from "@/components/code/file-type-icon";
 import remarkGfm from "remark-gfm";
 import { type FC, memo, useMemo, useState } from "react";
 import type { TextMessagePartProps } from "@assistant-ui/react";
@@ -79,8 +82,8 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
 
   return (
     <div className="aui-code-header-root border-border/50 bg-muted/50 mt-3 flex items-center justify-between rounded-t-xl border border-b-0 px-3.5 py-1.5 text-xs">
-      <span className="aui-code-header-language text-muted-foreground font-medium lowercase">
-        {language}
+      <span className="aui-code-header-language text-muted-foreground flex items-center gap-2 font-medium lowercase">
+        <FileTypeIcon name={language || "text"} />{language || "text"}
       </span>
       <TooltipIconButton tooltip="Copy" onClick={onCopy}>
         {!isCopied && (
@@ -94,7 +97,12 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
   );
 };
 
+const SyntaxHighlighter: FC<SyntaxHighlighterProps> = ({ code, language }) => (
+  <SourceCode code={code} language={language} className="rounded-b-xl border border-t-0 p-3.5" />
+);
+
 const defaultComponents = memoizeMarkdownComponents({
+  SyntaxHighlighter,
   h1: ({ className, ...props }) => (
     <h1
       className={cn(

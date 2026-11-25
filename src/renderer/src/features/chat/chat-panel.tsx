@@ -48,7 +48,13 @@ function ChatEffects() {
       .reload()
       .then(() => {
         const item = aui.threads().getState().threadItems.find((t) => t.remoteId === pendingThreadId)
-        if (item) aui.threads().switchToThread(item.id)
+        if (item) {
+          const prefs = useChatPrefs.getState()
+          prefs.setProjectId((item.custom?.projectId as string | null | undefined) ?? null)
+          const mode = item.custom?.mode
+          if (mode === 'chat' || mode === 'agent') prefs.setMode(mode)
+          aui.threads().switchToThread(item.id)
+        }
       })
   }, [aui, pendingThreadId, clearPendingThread])
 

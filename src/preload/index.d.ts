@@ -15,9 +15,9 @@ export interface DesktopApi {
   }
   platform: string
   browser: {
-    create(input?: string): Promise<string>
+    create(input?: string, projectId?: string | null): Promise<string>
     close(id: string): Promise<void>
-    activate(id: string | null): Promise<void>
+    activate(id: string | null, projectId?: string | null): Promise<void>
     navigate(id: string, input: string): Promise<void>
     back(id: string): Promise<void>
     forward(id: string): Promise<void>
