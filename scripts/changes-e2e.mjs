@@ -72,8 +72,10 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/integration`)
+  await page.getByRole('button', { name: 'Select reasoning effort', exact: true }).click()
   await page.getByRole('button', { name: 'Choose model', exact: true }).waitFor()
   assert.match(await page.getByRole('button', { name: 'Choose model', exact: true }).innerText(), /mock-agent/)
+  await page.keyboard.press('Escape')
   await page.getByText('No changes in the last turn', { exact: true }).waitFor()
   // Both approval choices update the saved policy used by the production transport.
   await page.getByRole('button', { name: 'Action approval settings', exact: true }).click()
@@ -135,7 +137,7 @@ try {
   await page.getByRole('button', { name: /worker_created.rs.*\+1/ }).first().click()
   await page.getByRole('region', { name: 'worker_created.rs diff' }).waitFor()
   await page.getByRole('button', { name: /Edited 1 file, ran 1 Python script/ }).click()
-  const pickerBounds = await page.getByRole('button', { name: 'Choose model', exact: true }).boundingBox()
+  const pickerBounds = await page.getByRole('button', { name: 'Select reasoning effort', exact: true }).boundingBox()
   assert.ok(pickerBounds && pickerBounds.y + pickerBounds.height <= 1000, 'Production model selector is visible in the composer')
   const screenshotDir = path.join(root, 'out/tool-ui-verification')
   await mkdir(screenshotDir, { recursive: true })

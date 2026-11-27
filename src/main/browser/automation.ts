@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron'
+import { createHash } from 'node:crypto'
 import type { BrowserManager } from './browser-manager'
 import { hasTextScript, pageTextScript, prepareScript, scrollIntoViewScript, selectScript, snapshotScript } from './page-scripts'
 import { AUTOMATION_WORLD, BrowserVisualization } from './visualization'
@@ -71,8 +72,16 @@ export class BrowserAutomation {
     this.visual.start(id, action)
     let succeeded = false
     try {
+      const prompt = this.certificatePrompt(id)
+      const failure = this.loadFailure(id)
+      if (failure && !['open', 'history', 'snapshot', 'text'].includes(action)) {
+        throw new Error(`The site failed to load: ${failure.description}. This is an app error screen, not a loaded webpage. Use browser_history with action="reload" to retry, or browser_open to navigate elsewhere.`)
+      }
+      if (prompt && !['open', 'history', 'snapshot', 'text', 'click'].includes(action)) {
+        throw new Error(`Browser is blocked by a certificate warning for ${prompt.url}. Use browser_snapshot and its warning button refs. Page scripts, typing, key sequences, and web_fetch cannot operate the app's warning.`)
+      }
       const result = await this.perform(action, { ...body, tabId: id })
-      succeeded = true
+      succeeded = (!this.certificatePrompt(id) && !this.loadFailure(id)) || action === 'snapshot' || action === 'text'
       return result
     } finally {
       this.visual.finish(id, succeeded)
@@ -124,13 +133,48 @@ export class BrowserAutomation {
   }
 
   private page(wc: WebContents) {
+    const tab = this.browser.snapshot().tabs.find((tab) => this.browser.contents(tab.id) === wc)
+    const prompt = tab && this.certificatePrompt(tab.id)
+    if (prompt) return { url: prompt.url, title: 'Your connection is not private', blocked: 'certificate', error: 'Certificate approval required', text: prompt.text }
+    const failure = tab && this.loadFailure(tab.id)
+    if (failure) return { url: failure.url, title: 'This site couldn’t load', blocked: 'load-error', error: failure.description, text: this.loadFailureText(tab!.id) }
     return { url: wc.getURL(), title: wc.getTitle() }
   }
 
-  private async settle(wc: WebContents, before?: string): Promise<{ url: string; title: string; navigated: boolean }> {
+  private loadFailure(id: string) {
+    return this.browser.snapshot().tabs.find((tab) => tab.id === id)?.loadFailure
+  }
+
+  private loadFailureText(id: string): string {
+    const failure = this.loadFailure(id)!
+    return `Tab ${id}: This site couldn’t load\nURL: ${failure.url}\nError: ${failure.description}\nThis is an app error screen, not a loaded webpage. Use browser_history with action="reload" to retry or browser_open to navigate elsewhere. Do not interact with an empty error document or claim that the site loaded successfully.`
+  }
+
+  private certificatePrompt(id: string) {
+    const failure = this.browser.snapshot().tabs.find((tab) => tab.id === id)?.certificateError
+    if (!failure) return null
+    // App-owned refs are bound to this tab, URL and certificate, never page DOM elements.
+    const token = createHash('sha256').update(`${id}\0${failure.url}\0${failure.fingerprint}`).digest('hex').slice(0, 24)
+    const proceedRef = `certificate-proceed-${token}`
+    const backRef = `certificate-back-${token}`
+    const host = new URL(failure.url).host
+    return { ...failure, proceedRef, backRef, text: [
+      `Tab ${id}: Your connection is not private`, `URL: ${failure.url}`,
+      `Browser blocked by certificate warning: ${failure.error}`,
+      'This warning belongs to the app UI, not the webpage. The page has not loaded.',
+      `[${backRef}] button "Back to safety"`,
+      `[${proceedRef}] button ${JSON.stringify(`Proceed to ${host} (unsafe)`)}`,
+      'If the user has explicitly authorized proceeding to this site, use browser_click with the Proceed ref above; otherwise ask first.',
+      'Do not use DOM scripts, thisisunsafe, key sequences, web_fetch, shell or Python to bypass this warning.',
+      'After clicking, take a fresh browser_snapshot before interacting with the loaded page.'
+    ].join('\n') }
+  }
+
+  private async settle(wc: WebContents, before?: string) {
     await sleep(250)
     const deadline = Date.now() + 15_000
-    while (wc.isLoading() && Date.now() < deadline) await sleep(150)
+    const certificatePending = () => this.browser.snapshot().tabs.some((tab) => this.browser.contents(tab.id) === wc && tab.certificatePending)
+    while (wc.isLoading() && (!('blocked' in this.page(wc)) || certificatePending()) && Date.now() < deadline) await sleep(150)
     if (wc.isLoading()) await sleep(100)
     return { ...this.page(wc), navigated: before !== undefined && before !== wc.getURL() }
   }
@@ -182,6 +226,9 @@ export class BrowserAutomation {
   private async snapshot(body: Body) {
     const { id, wc } = this.target(body.tabId)
     await this.settle(wc)
+    const prompt = this.certificatePrompt(id)
+    if (prompt) return { text: prompt.text }
+    if (this.loadFailure(id)) return { text: this.loadFailureText(id) }
     const snap = await this.run<{ title: string; url: string; lines: string[]; truncated: boolean; scroll: { y: number; height: number; viewport: number } }>(
       wc,
       snapshotScript(body.maxItems ?? 400)
@@ -208,6 +255,13 @@ export class BrowserAutomation {
   private async click(body: Body) {
     const { id, wc } = this.target(body.tabId)
     const before = wc.getURL()
+    const prompt = this.certificatePrompt(id)
+    if (prompt) {
+      if (body.ref === prompt.proceedRef) this.browser.proceedCertificate(id, prompt.fingerprint)
+      else if (body.ref === prompt.backRef) this.browser.navigate(id, 'about:blank')
+      else throw new Error('The certificate warning is app UI. Take a fresh browser_snapshot and use its exact warning button ref.')
+      return { tabId: id, clicked: body.ref, ...(await this.settle(wc, before)) }
+    }
     const info = await this.prepare(wc, String(body.ref))
     await this.mouseClick(wc, info.x, info.y, body.double ? 2 : 1)
     return { tabId: id, clicked: body.ref, ...(await this.settle(wc, before)) }
@@ -310,6 +364,9 @@ export class BrowserAutomation {
   private async text(body: Body) {
     const { id, wc } = this.target(body.tabId)
     await this.settle(wc)
+    const prompt = this.certificatePrompt(id)
+    if (prompt) return { text: prompt.text }
+    if (this.loadFailure(id)) return { text: this.loadFailureText(id) }
     const page = await this.run<{ title: string; url: string; text: string; length: number }>(wc, pageTextScript(body.maxChars ?? 20_000))
     const more = page.length > page.text.length ? `\n…(${page.length - page.text.length} more chars)` : ''
     return { text: `Tab ${id}: ${page.title}\nURL: ${page.url}\n\n${page.text}${more}` }

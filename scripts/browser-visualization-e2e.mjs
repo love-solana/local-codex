@@ -13,7 +13,7 @@ const root = path.resolve(import.meta.dirname, '..')
 const profile = await mkdtemp(path.join(tmpdir(), 'ebb-visualization-'))
 const output = path.join(root, 'out/browser-visualization-verification')
 await mkdir(output, { recursive: true })
-let server, electron, page, tlsServer
+let server, electron, page, tlsServer, gatewayServer
 try {
   await build({ configFile: false, resolve: { alias: { '@shared': path.join(root, 'src/shared') } }, build: {
     ssr: path.join(root, 'scripts/fixtures/browser-visualization-main.ts'), outDir: path.join(output, 'main'), emptyOutDir: true,
@@ -140,6 +140,10 @@ try {
   await page.locator('[data-slot="certificate-warning"]').waitFor()
   const failure = (await state()).tabs.find(tab => tab.id === tlsId).certificateError
   assert.ok(failure?.fingerprint)
+  const warningSnapshot = await action('snapshot', { tabId: tlsId })
+  assert.match(warningSnapshot.text, /This warning belongs to the app UI/)
+  assert.doesNotMatch(warningSnapshot.text, /chrome-error:\/\//)
+  const firstProceedRef = warningSnapshot.text.match(/\[(certificate-proceed-[^\]]+)\]/)[1]
   await page.evaluate(id => window.desktop.browser.proceedCertificate(id, 'stale-fingerprint'), tlsId)
   assert.ok((await state()).tabs.find(tab => tab.id === tlsId).certificateError, 'Stale approval must not bypass TLS')
   await page.screenshot({ path: path.join(output, 'certificate-warning.png') })
@@ -152,11 +156,66 @@ try {
   await page.waitForFunction(id => window.desktop.browser.getState().then(state => state.tabs.some(tab => tab.id === id && !!tab.certificateError)), otherId)
   await page.getByRole('button', { name: 'Back to safety', exact: true }).click()
   await page.waitForFunction(id => window.desktop.browser.getState().then(state => state.tabs.some(tab => tab.id === id && tab.url === 'about:blank' && !tab.certificateError && !tab.insecure)), otherId)
+  // The agent must see and operate the same app-owned warning through the browser bridge.
+  const blocked = await action('open', { tabId: otherId, url: `https://127.0.0.1:${tlsPort}/` })
+  assert.equal(blocked.blocked, 'certificate')
+  assert.equal(blocked.url, `https://127.0.0.1:${tlsPort}/`)
+  assert.match(blocked.text, /Proceed to 127\.0\.0\.1/)
+  assert.equal((await state()).tabs.find(tab => tab.id === otherId).activity.phase, 'failed', 'Blocked navigation must not claim completion')
+  const agentWarning = await action('snapshot', { tabId: otherId })
+  assert.equal((await action('text', { tabId: otherId })).text, agentWarning.text)
+  await assert.rejects(action('press', { tabId: otherId, key: 'thisisunsafe' }), /certificate warning/)
+  await assert.rejects(action('evaluate', { tabId: otherId, expression: 'document.body.innerText' }), /certificate warning/)
+  await assert.rejects(action('click', { tabId: otherId, ref: firstProceedRef }), /exact warning button ref/, 'Refs from another tab must not approve this certificate')
+  const backRef = agentWarning.text.match(/\[(certificate-back-[^\]]+)\]/)[1]
+  await action('click', { tabId: otherId, ref: backRef })
+  assert.equal((await state()).tabs.find(tab => tab.id === otherId).url, 'about:blank')
+  await action('open', { tabId: otherId, url: `https://127.0.0.1:${tlsPort}/` })
+  const freshWarning = await action('snapshot', { tabId: otherId })
+  const proceedRef = freshWarning.text.match(/\[(certificate-proceed-[^\]]+)\]/)[1]
+  const proceeded = await action('click', { tabId: otherId, ref: proceedRef })
+  assert.equal(proceeded.blocked, undefined)
+  assert.equal(proceeded.title, 'Local HTTPS fixture')
+  const loadedPage = await action('snapshot', { tabId: otherId })
+  assert.match(loadedPage.text, /Certificate bypass worked/)
+  assert.doesNotMatch(loadedPage.text, /chrome-error:\/\/|Browser blocked/)
+  await assert.rejects(action('click', { tabId: otherId, ref: proceedRef }), /gone/, 'Warning refs cannot operate the loaded webpage')
+  // A successful TLS exception can still lead to an empty HTTP error response.
+  let recovered = false
+  gatewayServer = createHttpsServer({ key: await readFile(path.join(root, 'scripts/fixtures/tls/localhost-key.pem')), cert: await readFile(path.join(root, 'scripts/fixtures/tls/localhost-cert.pem')) }, (_req, res) => {
+    setTimeout(() => {
+      res.statusCode = recovered ? 200 : 502
+      res.end(recovered ? '<title>Recovered server</title><h1>Recovered content</h1>' : '')
+    }, 700)
+  })
+  await new Promise(resolve => gatewayServer.listen(0, '127.0.0.1', resolve))
+  const gatewayUrl = `https://localhost:${gatewayServer.address().port}/`
+  const gatewayId = await page.evaluate(url => window.desktop.browser.create(url), gatewayUrl)
+  await page.locator('[data-slot="certificate-warning"]').waitFor()
+  const gatewayWarning = await action('snapshot', { tabId: gatewayId })
+  const gatewayProceedRef = gatewayWarning.text.match(/\[(certificate-proceed-[^\]]+)\]/)[1]
+  const retrying = action('click', { tabId: gatewayId, ref: gatewayProceedRef })
+  await page.getByRole('button', { name: 'Opening site…', exact: true }).waitFor()
+  assert.ok((await state()).tabs.find(tab => tab.id === gatewayId).certificateError, 'Keep the certificate screen during retry')
+  const failedPage = await retrying
+  assert.equal(failedPage.blocked, 'load-error')
+  assert.match(failedPage.error, /HTTP 502/)
+  await page.locator('[data-slot="browser-load-error"]').filter({ hasText: 'HTTP 502' }).waitFor()
+  assert.equal((await state()).tabs.find(tab => tab.id === gatewayId).activity.phase, 'failed')
+  assert.match((await action('snapshot', { tabId: gatewayId })).text, /Error: HTTP 502/)
+  assert.match((await action('text', { tabId: gatewayId })).text, /not a loaded webpage/)
+  await assert.rejects(action('screenshot', { tabId: gatewayId }), /site failed to load/)
+  await page.screenshot({ path: path.join(output, 'empty-502-error.png') })
+  recovered = true
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.waitForFunction(id => window.desktop.browser.getState().then(state => state.tabs.some(tab => tab.id === id && tab.title === 'Recovered server' && !tab.loading && !tab.loadFailure && !tab.certificateError)), gatewayId)
+  assert.match((await action('snapshot', { tabId: gatewayId })).text, /Recovered content/)
   assert.deepEqual(errors, [])
-  console.log('PASS: real typing/click/select/scroll, zoom alignment, cursor overlay, private visual payloads, tab status, lifecycle cleanup, and explicit origin-scoped certificate bypass.')
+  console.log('PASS: live visualization, manual/agent TLS approval, retained certificate screen during retry, empty HTTP 502 error reporting, and recovery to a real loaded page.')
   console.log(`Screenshots: ${output}`)
 } finally {
   await electron?.close()
   if (tlsServer) { tlsServer.closeAllConnections(); await new Promise(resolve => tlsServer.close(resolve)) }
+  if (gatewayServer) { gatewayServer.closeAllConnections(); await new Promise(resolve => gatewayServer.close(resolve)) }
   await server?.close()
 }

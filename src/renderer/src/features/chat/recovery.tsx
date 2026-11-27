@@ -1,3 +1,4 @@
+import { CompactionNotice } from './compaction-notice'
 import { createRecoveryFetch } from './recovery-transport'
 import { create } from 'zustand'
 import { TriangleAlert, Wifi } from 'lucide-react'
@@ -23,6 +24,7 @@ export function RecoveryNotice({ placement }: { placement: 'message' | 'pending'
   const correctPlace = useAuiState((s) => placement === 'pending' ? s.thread.messages.at(-1)?.role !== 'assistant' : s.message.id === s.thread.messages.at(-1)?.id)
   const state = useRecovery((s) => userId ? s.records[userId] : undefined)
   const messageHasError = useAuiState((s) => placement === 'message' && s.message.status?.type === 'incomplete' && Boolean(s.message.status.error))
+  const hasCompactionPart = useAuiState((s) => placement === 'message' && s.message.content.some((part) => part.type === 'data' && part.name === 'context-compaction' && (part.data as { state?: string })?.state === 'running'))
   if (!correctPlace || !state) return null
   if (state.phase === 'failed' && !messageHasError) {
     const failure = state.failure ?? classifyChatError(undefined)
@@ -34,15 +36,20 @@ export function RecoveryNotice({ placement }: { placement: 'message' | 'pending'
     </div>
   }
   if (state.phase === 'cancelled') return <p role="status" className="py-2 text-xs text-muted-foreground">Run cancelled. Completed actions are retained.</p>
-  if (!['retrying', 'connecting'].includes(state.phase) || !state.attempt) return null
+  if (state.phase === 'compacting' && !hasCompactionPart) return <CompactionNotice pending />
+  if (state.phase !== 'retrying' || !state.failure || !state.attempt) return null
   return <div role="status" data-slot="chat-recovery-notice" className="flex items-center gap-2 py-3 text-xs text-muted-foreground"><Wifi className="size-3.5 shrink-0 animate-pulse" /><span>Reconnecting {state.attempt}/{state.maxRetries}</span>{state.failure && <span>· {state.failure.title}</span>}</div>
 }
 
 export function AssistantWorkingIndicator() {
   const userId = useAuiState((s) => s.thread.messages.findLast((message) => message.role === 'user')?.id)
   const state = useRecovery((s) => userId ? s.records[userId] : undefined)
-  if (state && (['complete', 'failed', 'cancelled'].includes(state.phase) || state.attempt > 0 && ['connecting', 'retrying'].includes(state.phase))) return null
-  return <span data-slot="aui_assistant-message-indicator" className="animate-pulse font-sans" aria-label="Assistant is working">●</span>
+  const hasReasoning = useAuiState((s) => s.message.content.some((part) => part.type === 'reasoning'))
+  const compacting = useAuiState((s) => s.message.content.some((part) => part.type === 'data' && part.name === 'context-compaction' && (part.data as { state?: string })?.state === 'running'))
+  if (state && (['complete', 'failed', 'cancelled'].includes(state.phase) || state.phase === 'retrying' && Boolean(state.failure))) return null
+  if (hasReasoning || compacting) return null
+  if (state?.phase === 'compacting') return null
+  return <span data-slot="provider-waiting" role="status" className="shimmer py-1.5 text-sm text-muted-foreground motion-reduce:animate-none">{state?.phase === 'connecting' ? 'Connecting…' : 'Waiting for response…'}</span>
 }
 
 export function ConversationError() {

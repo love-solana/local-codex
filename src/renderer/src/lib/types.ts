@@ -24,6 +24,7 @@ export interface ModelInfo {
   name: string
   tools?: boolean
   reasoning?: boolean
+  reasoningConfig?: import('@shared/reasoning').ReasoningConfig
   vision?: boolean
   contextWindow?: number
 }

@@ -1,7 +1,9 @@
-import { useMemo, type ReactNode } from 'react'
+import { currentReasoningEffort } from './chat-store'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import {
   AssistantRuntimeProvider,
   useAui,
+  useAuiState,
   useRemoteThreadListRuntime,
   type RemoteThreadListAdapter,
   type ThreadHistoryAdapter,
@@ -12,7 +14,7 @@ import { lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai'
 import { createAssistantStream } from 'assistant-stream'
 import { agentApi, backendApi } from '@/lib/services'
 import type { ThreadRecord } from '@/lib/types'
-import { useChatPrefs } from './chat-store'
+import { useChatData, useChatPrefs } from './chat-store'
 import { recoveryFetch } from './recovery'
 
 interface StoredMessage {
@@ -47,6 +49,7 @@ function useThreadAdapters() {
             method: 'POST',
             body: { id: fmt.getId(item.message), parent_id: item.parentId, format: fmt.format, content: fmt.encode(item) }
           })
+          useChatData.getState().touchThread(remoteId)
         },
         async update(item, localMessageId) {
           const { remoteId } = await aui.threadListItem().initialize()
@@ -59,6 +62,7 @@ function useThreadAdapters() {
               body: { id: localMessageId, parent_id: item.parentId, format: fmt.format, content: fmt.encode(item) }
             })
           })
+          useChatData.getState().touchThread(remoteId)
         }
       })
     }),
@@ -92,8 +96,11 @@ const threadListAdapter: RemoteThreadListAdapter = {
   },
   async initialize(_threadId, options) {
     const prefs = useChatPrefs.getState()
-    const projectId = (options?.custom?.projectId as string | null | undefined) ?? prefs.projectId
-    const thread = await backendApi<ThreadRecord>('/threads', { method: 'POST', body: { project_id: projectId, mode: prefs.mode } })
+    const custom = options?.custom
+    const projectId = custom && Object.hasOwn(custom, 'projectId') ? custom.projectId : prefs.projectId
+    const mode = custom?.mode ?? prefs.mode
+    const thread = await backendApi<ThreadRecord>('/threads', { method: 'POST', body: { project_id: projectId, mode } })
+    useChatData.getState().touchThread(thread.id, new Date(thread.updated_at).getTime())
     return { remoteId: thread.id }
   },
   async rename(remoteId, title) {
@@ -102,7 +109,7 @@ const threadListAdapter: RemoteThreadListAdapter = {
   async updateCustom(remoteId, custom) {
     await backendApi(`/threads/${remoteId}`, {
       method: 'PATCH',
-      body: { project_id: (custom?.projectId as string | null | undefined) ?? null, ...(custom?.mode ? { mode: custom.mode } : {}) }
+      body: { ...(custom && Object.hasOwn(custom, 'projectId') ? { project_id: custom.projectId } : {}), ...(custom?.mode ? { mode: custom.mode } : {}) }
     })
   },
   async archive(remoteId) {
@@ -130,6 +137,31 @@ const threadListAdapter: RemoteThreadListAdapter = {
   unstable_useAdapters: useThreadAdapters
 }
 
+/** Keep the draft's context on the thread before initialize(), then restore it on selection. */
+function ThreadContextSync() {
+  const aui = useAui()
+  const item = useAuiState((s) => s.threads.threadItems.find((t) => t.id === s.threads.mainThreadId))
+  const projectId = useChatPrefs((s) => s.projectId)
+  const mode = useChatPrefs((s) => s.mode)
+  const restored = useRef<string | null>(null)
+  useEffect(() => {
+    if (!item) return
+    if (!item.remoteId) {
+      restored.current = null
+      if (item.custom?.projectId !== projectId || item.custom?.mode !== mode) {
+        aui.threads().item({ id: item.id }).updateCustom({ ...item.custom, projectId, mode })
+      }
+      return
+    }
+    if (restored.current === item.id || !item.custom || !Object.hasOwn(item.custom, 'projectId')) return
+    restored.current = item.id
+    const prefs = useChatPrefs.getState()
+    prefs.setProjectId((item.custom.projectId as string | null) ?? null)
+    if (item.custom.mode === 'chat' || item.custom.mode === 'agent') prefs.setMode(item.custom.mode)
+  }, [aui, item, projectId, mode])
+  return null
+}
+
 export function ChatRuntimeProvider({ agentUrl, token, children }: { agentUrl: string; token: string; children: ReactNode }) {
   const transport = useMemo(
     () =>
@@ -144,6 +176,7 @@ export function ChatRuntimeProvider({ agentUrl, token, children }: { agentUrl: s
             mode: prefs.mode,
             providerId: prefs.model?.providerId,
             modelId: prefs.model?.modelId,
+            reasoningEffort: currentReasoningEffort(),
             projectId: prefs.projectId,
             autoApprove: prefs.autoApprove
           }
@@ -161,5 +194,5 @@ export function ChatRuntimeProvider({ agentUrl, token, children }: { agentUrl: s
     adapter: threadListAdapter
   })
 
-  return <AssistantRuntimeProvider runtime={runtime}>{children}</AssistantRuntimeProvider>
+  return <AssistantRuntimeProvider runtime={runtime}><ThreadContextSync />{children}</AssistantRuntimeProvider>
 }

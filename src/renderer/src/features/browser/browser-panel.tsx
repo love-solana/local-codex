@@ -9,7 +9,7 @@ export function BrowserPanel({ tab, active = true }: { tab: BrowserTabState; act
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <BrowserToolbar tab={tab} />
-      {tab.error && !tab.loading && !tab.certificateError && (
+      {tab.error && !tab.loading && !tab.certificateError && !tab.loadFailure && (
         <div className="flex items-center gap-2 border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
           <TriangleAlert className="size-3.5 shrink-0" />
           <span className="truncate">{tab.error}</span>
@@ -24,7 +24,19 @@ export function BrowserPanel({ tab, active = true }: { tab: BrowserTabState; act
           <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Certificate details</summary><div className="mt-3 space-y-2 break-all"><p>Issuer: {tab.certificateError.issuer || 'Unknown'}</p><p>Fingerprint: {tab.certificateError.fingerprint}</p></div></details>
           <div className="flex flex-wrap items-center gap-3">
             <Button variant="outline" onClick={() => window.desktop.browser.navigate(tab.id, 'about:blank')}>Back to safety</Button>
-            <Button variant="ghost" className="text-amber-500" onClick={() => window.desktop.browser.proceedCertificate(tab.id, tab.certificateError!.fingerprint)}>Proceed to {new URL(tab.certificateError.url).host} (unsafe)</Button>
+            <Button variant="ghost" className="text-amber-500" disabled={tab.certificatePending} onClick={() => window.desktop.browser.proceedCertificate(tab.id, tab.certificateError!.fingerprint)}>{tab.certificatePending ? 'Opening site…' : `Proceed to ${new URL(tab.certificateError.url).host} (unsafe)`}</Button>
+          </div>
+        </div>
+      </div> : tab.loadFailure ? <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-8" data-slot="browser-load-error">
+        <div className="w-full max-w-lg space-y-5">
+          <TriangleAlert className="size-10 text-amber-500" />
+          <h2 className="text-xl font-semibold">This site couldn’t load</h2>
+          <p className="break-all text-sm text-muted-foreground">{tab.loadFailure.url}</p>
+          <p className="text-sm leading-6 text-muted-foreground">{tab.loadFailure.code >= 400 ? 'The server returned an error. Try again when the site is available.' : 'The browser could not finish loading this site. Check the server and try again.'}</p>
+          <p className="break-words font-mono text-xs text-muted-foreground">{tab.loadFailure.description}</p>
+          <div className="flex items-center gap-3">
+            <Button variant="outline" onClick={() => window.desktop.browser.navigate(tab.id, 'about:blank')}>Back to safety</Button>
+            <Button onClick={() => window.desktop.browser.navigate(tab.id, tab.loadFailure!.url)}>Try again</Button>
           </div>
         </div>
       </div> : tab.url ? active && <BrowserViewport /> : <NewTabPage tabId={tab.id} />}

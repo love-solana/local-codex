@@ -4,6 +4,24 @@
 @import '@fontsource-variable/jetbrains-mono';
 @import "tw-shimmer";
 
+/* A bright band travels across the text; the line itself never pulses. */
+.context-compaction-notice { color: var(--brand); }
+.context-compaction-active > span {
+  color: transparent;
+  background-image: linear-gradient(100deg, var(--brand) 0%, var(--brand) 40%, #dbeafe 50%, var(--brand) 60%, var(--brand) 100%);
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: context-compaction-sweep 2s linear infinite;
+}
+@keyframes context-compaction-sweep {
+  from { background-position: 140% 0; }
+  to { background-position: -100% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .context-compaction-active > span { animation: none; background: none; color: var(--brand); }
+}
+
 @custom-variant dark (&:is(.dark *));
 
 :root {

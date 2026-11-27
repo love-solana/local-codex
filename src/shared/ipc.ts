@@ -57,6 +57,8 @@ export interface ServicesState {
 
 export interface BrowserTabState {
   certificateError?: { url: string; error: string; fingerprint: string; issuer: string } | null
+  certificatePending?: boolean
+  loadFailure?: { url: string; code: number; description: string } | null
   insecure?: boolean
   activity?: BrowserAgentActivity | null
   projectId?: string | null

@@ -41,7 +41,7 @@ export const TOOL_DEFS = {
     modes: ['chat', 'agent']
   },
   browser_click: {
-    description: 'Click an element by ref with a real mouse event.',
+    description: 'Click an element by its exact latest snapshot ref. Also supports app certificate-warning button refs; click Proceed only when the user explicitly authorized that site.',
     inputSchema: z.object({ ref, double: z.boolean().optional(), tabId }),
     modes: ['chat', 'agent']
   },

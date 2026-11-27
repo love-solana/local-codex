@@ -28,6 +28,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { summarizeToolActivities } from "@/features/chat/tool-summary";
 import { ChangeCounts } from "@/features/workspace/changes-panel";
 import { AssistantWorkingIndicator, ConversationError, RecoveryNotice } from "@/features/chat/recovery";
+import { CompactionMessageNotice } from "@/features/chat/compaction-notice";
 import { cn } from "@/lib/utils";
 import {
   ActionBarMorePrimitive,
@@ -670,6 +671,10 @@ const AssistantMessage: FC = () => {
               case "tool-call":
                 return part.toolUI ?? <ToolFallbackComponent {...part} />;
               case "data":
+                if (part.name === 'context-compaction') {
+                  const state = (part.data as { state?: string })?.state
+                  return <CompactionMessageNotice state={state} />;
+                }
                 return part.dataRendererUI;
               case "file":
                 return (

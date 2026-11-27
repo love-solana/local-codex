@@ -1,7 +1,9 @@
+import { withCompactionEvents } from './lib/context-events'
+import { selectedEffort } from '../../src/shared/reasoning'
 import { createModelCallToUIChunkTransform } from '@ai-sdk/workflow'
 import {
   convertToModelMessages,
-  createAgentUIStreamResponse,
+  createAgentUIStream,
   createUIMessageStreamResponse,
   generateText,
   readUIMessageStream,
@@ -18,7 +20,7 @@ import { createChatAgent, desktopTools } from './lib/chat-agent'
 import { buildInstructions } from './lib/instructions'
 import { mcpStatus } from './lib/mcp'
 import { registerModelResolver } from './lib/model-resolver'
-import { createLanguageModel, listModels, resolveModel, type ModelInfo } from './lib/providers'
+import { createLanguageModel, listModels, modelCapabilities, resolveModel, type ModelInfo } from './lib/providers'
 import type { ToolContext } from './lib/tool-defs'
 import { projectChanges } from './lib/project-changes'
 import { gitReviewInfo, readGitReview } from './lib/git-review'
@@ -26,7 +28,8 @@ import { aggregateChanges, lastTurnChanges } from '../../src/shared/review'
 import type { ReviewScope } from '../../src/shared/tool-results'
 import { chatErrorText, classifyChatError, finishFailure } from '../../src/shared/chat-errors'
 import { recoveryState, updateRecovery } from './lib/model-recovery'
-import { guardWorkflowStream, heartbeatStream } from './lib/run-stream'
+import { cancelModelRequest, cancelModelRun, modelRequestSignal, registerModelRun } from './lib/request-cancellation'
+import { cancelOnDisconnect, guardWorkflowStream, heartbeatStream } from './lib/run-stream'
 
 registerModelResolver()
 
@@ -105,6 +108,7 @@ app.get('/api/models', async (c) => {
         error = (err as Error).message
         models = (p.models ?? []).map((id) => ({ id, name: id }))
       }
+      models = models.map((m) => modelCapabilities(p, m))
       return { providerId: p.id, providerName: p.name, kind: p.kind, models, error }
     })
   )
@@ -139,6 +143,7 @@ interface ChatBody {
   mode?: 'chat' | 'agent'
   providerId?: string
   modelId?: string
+  reasoningEffort?: string
   projectId?: string | null
   autoApprove?: boolean
   requestId?: string
@@ -174,25 +179,24 @@ async function chatContext(body: ChatBody) {
   return { selection, project, ctx, instructions }
 }
 
-function withCancel(stream: ReadableStream<Uint8Array>, onCancel: () => void): ReadableStream<Uint8Array> {
-  const reader = stream.getReader()
-  return new ReadableStream({
-    async pull(controller) {
-      const { done, value } = await reader.read()
-      if (done) controller.close()
-      else controller.enqueue(value)
-    },
-    cancel(reason) {
-      onCancel()
-      return reader.cancel(reason)
-    }
-  })
-}
-
 app.post('/api/chat', async (c) => {
   const body = await c.req.json<ChatBody>()
   const messages = await validateUIMessages({ messages: body.messages })
+  body.requestId ||= crypto.randomUUID()
+  const signal = modelRequestSignal(body.requestId)
+  const cancelled = () => {
+    cancelModelRequest(body.requestId!)
+    updateRecovery(body.requestId, { phase: 'cancelled', attempt: 0, maxRetries: 0 })
+  }
+  if (c.req.raw.signal.aborted) cancelled()
+  else c.req.raw.signal.addEventListener('abort', cancelled, { once: true })
   const { selection, ctx, instructions } = await chatContext(body)
+  signal.throwIfAborted()
+  const info = (await cachedModels(selection.provider.id).catch(() => [])).find((m) => m.id === selection.modelId)
+  const capabilities = modelCapabilities(selection.provider, info ?? { id: selection.modelId, name: selection.modelId })
+  const config = capabilities.reasoningConfig
+  const reasoningEffort = selectedEffort(config, body.reasoningEffort)
+  if (body.reasoningEffort != null && !reasoningEffort) return c.json({ error: 'Unsupported reasoning effort for this model. Refresh models or choose provider default.' }, 400)
   const autoApprove = Boolean(body.autoApprove)
   const metadata = { modelId: selection.modelId, providerName: selection.provider.name, mode: body.mode ?? 'chat' }
 
@@ -204,26 +208,37 @@ app.post('/api/chat', async (c) => {
         providerId: selection.provider.id,
         providerKind: selection.provider.kind,
         modelId: selection.modelId,
+        contextWindow: info?.contextWindow,
+        reasoningEffort,
+        reasoningConfig: config,
         instructions: instructions('agent', autoApprove),
         ctx,
         autoApprove
       }
     ])
+    registerModelRun(body.requestId, run.runId)
+    const abortRun = () => { void run.cancel().catch(() => {}) }
+    const stop = () => { cancelled() }
+    if (signal.aborted) abortRun()
+    else signal.addEventListener('abort', abortRun, { once: true })
+    const dispose = () => { c.req.raw.signal.removeEventListener('abort', cancelled); signal.removeEventListener('abort', abortRun) }
+    void run.returnValue.then(dispose, dispose)
     const response = createUIMessageStreamResponse({
-      stream: guardWorkflowStream(run.readable.pipeThrough(createModelCallToUIChunkTransform()), run.returnValue, (state) => updateRecovery(ctx.requestId, state)),
+      stream: withCompactionEvents(guardWorkflowStream(run.readable.pipeThrough(createModelCallToUIChunkTransform()), run.returnValue, (state) => updateRecovery(ctx.requestId, state)), body.requestId),
       headers: { 'x-workflow-run-id': run.runId }
     })
     return new Response(
-      heartbeatStream(withCancel(response.body!, () => { updateRecovery(ctx.requestId, { phase: 'cancelled', attempt: 0, maxRetries: 0 }); void run.cancel().catch(() => {}) })),
+      cancelOnDisconnect(heartbeatStream(response.body!), c.req.raw.signal, stop, () => c.req.raw.signal.removeEventListener('abort', cancelled)),
       { status: response.status, headers: response.headers }
     )
   }
 
-  const agent = await createChatAgent({ selection, ctx, instructions: instructions('chat', autoApprove), autoApprove })
-  const response = await createAgentUIStreamResponse({
+  const agent = await createChatAgent({ selection, ctx, instructions: instructions('chat', autoApprove), autoApprove, reasoningEffort, reasoningConfig: config, contextWindow: info?.contextWindow })
+  const stream = await createAgentUIStream({
     agent,
     uiMessages: messages,
-    abortSignal: c.req.raw.signal,
+    sendReasoning: true,
+    abortSignal: signal,
     onError: (error) => { updateRecovery(ctx.requestId, { phase: 'failed', attempt: 0, maxRetries: ctx.retryLimit ?? 5, failure: classifyChatError(error) }); return chatErrorText(error) },
     messageMetadata: ({ part }) => {
       if (part.type === 'start') return metadata
@@ -231,7 +246,8 @@ app.post('/api/chat', async (c) => {
       return undefined
     }
   })
-  return new Response(heartbeatStream(response.body!), { status: response.status, headers: response.headers })
+  const response = createUIMessageStreamResponse({ stream: withCompactionEvents(stream, body.requestId) })
+  return new Response(cancelOnDisconnect(heartbeatStream(response.body!), c.req.raw.signal, cancelled, () => c.req.raw.signal.removeEventListener('abort', cancelled)), { status: response.status, headers: response.headers })
 })
 
 app.get('/api/chat/recovery/:id', (c) => c.json(recoveryState(c.req.param('id')) ?? null))
@@ -241,15 +257,20 @@ app.get('/api/chat/:runId/stream', async (c) => {
   const runId = c.req.param('runId')
   const startIndex = Number(c.req.query('startIndex') ?? '0')
   const run = getRun(runId)
-  return createUIMessageStreamResponse({
+  const response = createUIMessageStreamResponse({
     stream: guardWorkflowStream(run
       .getReadable({ startIndex: 0 })
       .pipeThrough(createModelCallToUIChunkTransform({ uiStartIndex: Number.isSafeInteger(startIndex) && startIndex > 0 ? startIndex : 0 })), run.returnValue, () => {}),
     headers: { 'x-workflow-run-id': runId }
   })
+  return new Response(cancelOnDisconnect(heartbeatStream(response.body!), c.req.raw.signal, () => {
+    cancelModelRun(runId)
+    void run.cancel().catch(() => {})
+  }), { status: response.status, headers: response.headers })
 })
 
 app.post('/api/runs/:runId/cancel', async (c) => {
+  cancelModelRun(c.req.param('runId'))
   await getRun(c.req.param('runId')).cancel()
   return c.json({ ok: true })
 })

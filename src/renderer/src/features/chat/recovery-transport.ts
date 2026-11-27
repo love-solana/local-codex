@@ -103,7 +103,7 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
       }
       void poll()
       const headersDeadline = new AbortController()
-      const headerTimer = setTimeout(() => headersDeadline.abort(new DOMException('Agent did not send response headers within the timeout.', 'TimeoutError')), options.headerTimeoutMs ?? 30_000)
+      const headerTimer = setTimeout(() => headersDeadline.abort(new DOMException('Agent did not send response headers within the timeout.', 'TimeoutError')), options.headerTimeoutMs ?? 60 * 60_000)
       const headerSignal = AbortSignal.any([signal, headersDeadline.signal])
       let response: Response
       try { submitted = true; response = await abortable(request(input, { ...init, signal: headerSignal }), headerSignal) }

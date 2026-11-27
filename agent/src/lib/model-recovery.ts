@@ -1,5 +1,6 @@
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4StreamPart } from '@ai-sdk/provider'
 import { abortable, finishFailure, classifyChatError, transitionRecovery, type RecoveryState } from '../../../src/shared/chat-errors'
+import { modelRequestSignal } from './request-cancellation'
 
 const KEY = Symbol.for('ebb.modelRecovery')
 const globalStore = globalThis as typeof globalThis & { [KEY]?: Map<string, RecoveryState> }
@@ -19,8 +20,12 @@ const delay = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, 
 
 /** Retry only a model call, never the surrounding agent loop or its tools. */
 export function recoveringModel(model: LanguageModelV4, requestId?: string | null, config: { timeoutMs?: number; delays?: number[]; maxRetries?: number } = {}): LanguageModelV4 {
+  const requestSignal = requestId ? modelRequestSignal(requestId) : undefined
+  const cancellable = (params: LanguageModelV4CallOptions): LanguageModelV4CallOptions => requestSignal
+    ? { ...params, abortSignal: params.abortSignal ? AbortSignal.any([params.abortSignal, requestSignal]) : requestSignal }
+    : params
   const maxRetries = Math.max(0, Math.min(config.maxRetries ?? 5, 5))
-  const timeoutMs = config.timeoutMs ?? 90_000
+  const timeoutMs = config.timeoutMs ?? 60 * 60_000
   const set = (state: RecoveryState) => updateRecovery(requestId, state)
   const attempt = (params: LanguageModelV4CallOptions) => {
     const controller = new AbortController()
@@ -45,6 +50,8 @@ export function recoveringModel(model: LanguageModelV4, requestId?: string | nul
   return {
     specificationVersion: 'v4', provider: model.provider, modelId: model.modelId, supportedUrls: model.supportedUrls,
     async doGenerate(params) {
+      params = cancellable(params)
+      params.abortSignal?.throwIfAborted()
       for (let count = 0; ; count++) {
         const current = attempt(params)
         set({ phase: 'connecting', attempt: count, maxRetries })
@@ -54,12 +61,14 @@ export function recoveringModel(model: LanguageModelV4, requestId?: string | nul
       }
     },
     async doStream(params) {
+      params = cancellable(params)
+      params.abortSignal?.throwIfAborted()
       let count = 0
       let current = attempt(params)
       const open = async () => {
         for (;;) {
           set({ phase: 'connecting', attempt: count, maxRetries })
-          try { return await abortable(model.doStream(current.params), current.params.abortSignal) }
+          try { const result = await abortable(model.doStream(current.params), current.params.abortSignal); set({ phase: 'waiting', attempt: count, maxRetries }); return result }
           catch (error) { const reason = current.params.abortSignal.aborted && !params.abortSignal?.aborted ? current.params.abortSignal.reason : error; current.dispose(); await retry(reason, count++, params.abortSignal); current = attempt(params) }
         }
       }

@@ -1,3 +1,4 @@
+import { reasoningConfig, type ReasoningConfig } from '../../../src/shared/reasoning'
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
@@ -20,6 +21,7 @@ export interface ProviderConfig {
   kind: ProviderKind
   base_url: string
   api_key?: string
+  options?: Record<string, unknown>
   name?: string
 }
 
@@ -29,6 +31,7 @@ export interface ModelInfo {
   tools?: boolean
   reasoning?: boolean
   vision?: boolean
+  reasoningConfig?: ReasoningConfig
   contextWindow?: number
 }
 
@@ -81,6 +84,7 @@ export async function listModels(p: ProviderConfig): Promise<ModelInfo[]> {
           name: m.displayName ?? m.name,
           tools: true,
           reasoning: Boolean(m.thinking),
+          reasoningConfig: reasoningConfig(p.kind, String(m.name), m.thinkingLevels ?? m.supportedThinkingLevels ?? m.thinkingConfig?.thinkingLevels),
           vision: true,
           contextWindow: m.inputTokenLimit
         }))
@@ -103,19 +107,22 @@ export async function listModels(p: ProviderConfig): Promise<ModelInfo[]> {
       const data = await getJson(`${url}/models`, key ? { Authorization: `Bearer ${key}` } : {})
       const rows: any[] = Array.isArray(data) ? data : (data.data ?? data.models ?? [])
       models = rows.map((m) => {
-        const caps: string[] = m.capabilities ?? []
+        const caps: string[] = Array.isArray(m.capabilities) ? m.capabilities : []
+        const id = m.id ?? m.name ?? m.model
+        const config = reasoningConfig(p.kind, String(id), m.reasoning_efforts ?? m.supported_reasoning_efforts ?? m.reasoning?.efforts, caps.includes('thinking') || m.supported_parameters?.includes('reasoning') || undefined)
         return {
-          id: m.id ?? m.name ?? m.model,
+          id,
+          reasoningConfig: config,
           name: m.name ?? m.id,
           tools: caps.length ? caps.includes('tools') : undefined,
-          reasoning: caps.length ? caps.includes('thinking') : undefined,
+          reasoning: config ? true : caps.length ? caps.includes('thinking') : undefined,
           vision: caps.length ? caps.includes('vision') : undefined,
-          contextWindow: m.context_length ?? m.context_window
+          contextWindow: m.context_length ?? m.context_window ?? m.max_model_len ?? m.max_context_length ?? m.limit?.context
         }
       })
     }
   }
-  return models.filter((m) => m.id).sort((a, b) => a.id.localeCompare(b.id))
+  return models.filter((m) => m.id).map((m) => modelCapabilities(p, m)).sort((a, b) => a.id.localeCompare(b.id))
 }
 
 export interface ModelSelection {
@@ -140,4 +147,10 @@ export async function resolveModel(providerId?: string | null, modelId?: string 
     if (first) return { provider, modelId: first }
   }
   throw new Error('No AI provider is configured. Add one in Settings → AI providers.')
+}
+
+/** Infer missing metadata without requiring users to configure model capabilities. */
+export function modelCapabilities(p: ProviderConfig, model: ModelInfo): ModelInfo {
+  const config = reasoningConfig(p.kind, model.id, model.reasoningConfig?.efforts, model.reasoning)
+  return { ...model, reasoningConfig: config, reasoning: config ? true : model.reasoning }
 }

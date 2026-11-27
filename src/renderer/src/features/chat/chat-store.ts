@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { agentApi, backendApi } from '@/lib/services'
 import type { ModelGroup, Project } from '@/lib/types'
+import { reasoningConfig, selectedEffort } from '@shared/reasoning'
 
 export type ChatMode = 'chat' | 'agent'
 export type SettingsSection = 'providers' | 'models' | 'mcp' | 'automations' | 'services' | 'general'
@@ -14,6 +15,8 @@ export interface ModelChoice {
 interface ChatPrefs {
   mode: ChatMode
   model: ModelChoice | null
+  reasoningEfforts: Record<string, string>
+  setReasoningEffort(value?: string): void
   autoApprove: boolean
   projectId: string | null
   sidebarOpen: boolean
@@ -28,6 +31,15 @@ export const useChatPrefs = create<ChatPrefs>()(
   persist(
     (set) => ({
       mode: 'chat',
+      reasoningEfforts: {},
+      setReasoningEffort: (value) => set((s) => {
+        if (!s.model) return {}
+        const key = JSON.stringify([s.model.providerId, s.model.modelId])
+        const reasoningEfforts = { ...s.reasoningEfforts }
+        if (value) reasoningEfforts[key] = value
+        else delete reasoningEfforts[key]
+        return { reasoningEfforts }
+      }),
       model: null,
       autoApprove: false,
       projectId: null,
@@ -43,6 +55,8 @@ export const useChatPrefs = create<ChatPrefs>()(
 )
 
 interface ChatData {
+  threadActivity: Record<string, number>
+  touchThread(id: string, timestamp?: number): void
   projects: Project[]
   models: ModelGroup[]
   modelsLoading: boolean
@@ -63,6 +77,8 @@ interface ChatData {
 }
 
 export const useChatData = create<ChatData>((set, get) => ({
+  threadActivity: {},
+  touchThread: (id, timestamp = Date.now()) => set((s) => ({ threadActivity: { ...s.threadActivity, [id]: Math.max(s.threadActivity[id] ?? 0, timestamp) } })),
   projects: [],
   models: [],
   modelsLoading: false,
@@ -110,3 +126,13 @@ export const useChatData = create<ChatData>((set, get) => ({
   openSettings: (section) => set((s) => ({ settingsOpen: true, settingsSection: section ?? s.settingsSection })),
   closeSettings: () => set({ settingsOpen: false })
 }))
+
+export function currentReasoningEffort(): string | undefined {
+  const { model, reasoningEfforts } = useChatPrefs.getState()
+  if (!model) return undefined
+  const group = useChatData.getState().models.find((g) => g.providerId === model.providerId)
+  const info = group?.models.find((m) => m.id === model.modelId)
+  const config = info?.reasoningConfig ?? (group ? reasoningConfig(group.kind, model.modelId, undefined, info?.reasoning) : undefined)
+  const value = reasoningEfforts[JSON.stringify([model.providerId, model.modelId])]
+  return selectedEffort(config, value)
+}

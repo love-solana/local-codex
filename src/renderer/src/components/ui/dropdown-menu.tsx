@@ -11,6 +11,7 @@ interface DropdownMenuContentProps {
   side?: 'top' | 'bottom' | 'left' | 'right'
   align?: 'start' | 'center' | 'end'
   sideOffset?: number
+  layer?: number
 }
 
 function DropdownMenuContent({
@@ -18,11 +19,12 @@ function DropdownMenuContent({
   className,
   side = 'bottom',
   align = 'end',
-  sideOffset = 6
+  sideOffset = 6,
+  layer = 50
 }: DropdownMenuContentProps) {
   return (
     <MenuPrimitive.Portal>
-      <MenuPrimitive.Positioner side={side} align={align} sideOffset={sideOffset} className="z-50 outline-none">
+      <MenuPrimitive.Positioner side={side} align={align} sideOffset={sideOffset} style={{ zIndex: layer }} className="outline-none">
         <MenuPrimitive.Popup
           className={cn(
             'min-w-52 rounded-lg border bg-popover p-1 text-popover-foreground shadow-xl shadow-black/40 outline-none',

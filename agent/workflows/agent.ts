@@ -1,3 +1,4 @@
+import type { ReasoningConfig } from '../../src/shared/reasoning'
 import { scheduleReceipt } from '../../src/shared/schedule-output'
 import { WorkflowAgent, type ModelCallStreamPart } from '@ai-sdk/workflow'
 import { isStepCount, jsonSchema, tool, type ModelMessage, type ToolSet } from 'ai'
@@ -11,6 +12,9 @@ export interface AgentRunInput {
   messages: ModelMessage[]
   providerId: string
   providerKind: string
+  contextWindow?: number
+  reasoningEffort?: string
+  reasoningConfig?: ReasoningConfig
   modelId: string
   instructions: string
   ctx: ToolContext
@@ -63,7 +67,7 @@ export async function agentWorkflow(input: AgentRunInput): Promise<AgentRunOutpu
   }
 
   const agent = new WorkflowAgent({
-    model: new ProviderModel(input.providerId, input.modelId, input.providerKind, input.ctx.requestId, input.ctx.retryLimit),
+    model: new ProviderModel(input.providerId, input.modelId, input.providerKind, input.ctx.requestId, input.ctx.retryLimit, input.reasoningConfig, input.reasoningEffort, { threadId: input.ctx.threadId, contextWindow: input.contextWindow }),
     maxRetries: 0,
     instructions: input.instructions,
     tools,

@@ -7,7 +7,7 @@ export interface ChatFailure {
   status?: number
 }
 export interface RecoveryState {
-  phase: 'connecting' | 'retrying' | 'streaming' | 'working' | 'waiting-approval' | 'complete' | 'failed' | 'cancelled'
+  phase: 'connecting' | 'waiting' | 'compacting' | 'retrying' | 'streaming' | 'working' | 'waiting-approval' | 'complete' | 'failed' | 'cancelled'
   attempt: number
   maxRetries: number
   retryAt?: number
@@ -17,11 +17,13 @@ export interface RecoveryState {
 }
 
 export const RECOVERY_TRANSITIONS: Record<RecoveryState['phase'], readonly RecoveryState['phase'][]> = {
-  connecting: ['connecting', 'retrying', 'streaming', 'working', 'waiting-approval', 'complete', 'failed', 'cancelled'],
-  retrying: ['connecting', 'retrying', 'streaming', 'working', 'waiting-approval', 'failed', 'cancelled'],
-  streaming: ['streaming', 'working', 'connecting', 'retrying', 'waiting-approval', 'complete', 'failed', 'cancelled'],
-  working: ['working', 'connecting', 'retrying', 'streaming', 'waiting-approval', 'complete', 'failed', 'cancelled'],
-  'waiting-approval': ['waiting-approval', 'working', 'connecting', 'complete', 'failed', 'cancelled'],
+  waiting: ['waiting', 'connecting', 'compacting', 'retrying', 'streaming', 'working', 'complete', 'failed', 'cancelled'],
+  compacting: ['compacting', 'waiting', 'connecting', 'retrying', 'streaming', 'working', 'complete', 'failed', 'cancelled'],
+  connecting: ['waiting', 'compacting', 'connecting', 'retrying', 'streaming', 'working', 'waiting-approval', 'complete', 'failed', 'cancelled'],
+  retrying: ['waiting', 'compacting', 'connecting', 'retrying', 'streaming', 'working', 'waiting-approval', 'failed', 'cancelled'],
+  streaming: ['waiting', 'compacting', 'streaming', 'working', 'connecting', 'retrying', 'waiting-approval', 'complete', 'failed', 'cancelled'],
+  working: ['waiting', 'compacting', 'working', 'connecting', 'retrying', 'streaming', 'waiting-approval', 'complete', 'failed', 'cancelled'],
+  'waiting-approval': ['compacting', 'waiting', 'waiting-approval', 'working', 'connecting', 'complete', 'failed', 'cancelled'],
   complete: [], failed: [], cancelled: [],
 }
 

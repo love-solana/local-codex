@@ -45,6 +45,7 @@ function ThreadRow({ item, showProject }: { item: Item; showProject: boolean }) 
   const aui = useAui()
   const mainId = useAuiState((s) => s.threads.mainThreadId)
   const projects = useChatData((s) => s.projects)
+  const activity = useChatData((s) => s.threadActivity)
   const setProjectId = useChatPrefs((s) => s.setProjectId)
   const setMode = useChatPrefs((s) => s.setMode)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -73,6 +74,7 @@ function ThreadRow({ item, showProject }: { item: Item; showProject: boolean }) 
 
   return (
     <div
+      data-thread-id={item.remoteId ?? item.id}
       className={cn(
         'group flex h-7 items-center gap-1.5 rounded-md pr-1 pl-2 text-[13px] transition-colors',
         active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
@@ -102,7 +104,7 @@ function ThreadRow({ item, showProject }: { item: Item; showProject: boolean }) 
           <span className="truncate">{item.title || 'New chat'}</span>
         </button>
       )}
-      <span className="shrink-0 text-[11px] text-muted-foreground/70 group-hover:hidden">{relativeTime(item.lastMessageAt)}</span>
+      <span className="shrink-0 text-[11px] text-muted-foreground/70 group-hover:hidden">{relativeTime(new Date(Math.max(item.lastMessageAt?.getTime() ?? 0, activity[item.remoteId ?? item.id] ?? 0)))}</span>
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" className="hidden shrink-0 group-hover:flex data-[popup-open]:flex" aria-label="Chat actions" />}>
           <Ellipsis />
@@ -220,6 +222,7 @@ function SectionTitle({ children, action }: { children: React.ReactNode; action?
 export function ChatSidebar() {
   const aui = useAui()
   const items = useAuiState((s) => s.threads.threadItems)
+  const activity = useChatData((s) => s.threadActivity)
   const isLoading = useAuiState((s) => s.threads.isLoading)
   const projects = useChatData((s) => s.projects)
   const addProject = useAddProject()
@@ -231,8 +234,8 @@ export function ChatSidebar() {
       items
         .filter((t) => t.status === 'regular' && t.remoteId)
         .slice()
-        .sort((a, b) => (b.lastMessageAt?.getTime() ?? 0) - (a.lastMessageAt?.getTime() ?? 0)),
-    [items]
+        .sort((a, b) => Math.max(b.lastMessageAt?.getTime() ?? 0, activity[b.remoteId ?? b.id] ?? 0) - Math.max(a.lastMessageAt?.getTime() ?? 0, activity[a.remoteId ?? a.id] ?? 0)),
+    [items, activity]
   )
   const filtered = query ? threads.filter((t) => (t.title ?? '').toLowerCase().includes(query.toLowerCase())) : threads
   const archived = useMemo(() => items.filter((t) => t.status === 'archived'), [items])

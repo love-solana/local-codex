@@ -8,6 +8,8 @@ const PARTITION = 'persist:browser'
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen', 'pointerLock'])
 
 interface Tab {
+  navigationVersion?: number
+  lastCertificate?: NonNullable<BrowserTabState['certificateError']>
   view: WebContentsView
   state: BrowserTabState
 }
@@ -99,9 +101,17 @@ export class BrowserManager {
     if (!tab || !url) return
     tab.state.url = url
     tab.state.error = null
-    tab.state.certificateError = null
+    tab.state.loadFailure = null
+    if (!tab.state.certificatePending || tab.state.certificateError?.url !== url) {
+      tab.state.certificateError = null
+      tab.state.certificatePending = false
+    }
     tab.state.insecure = this.certificateExceptions.has(originOf(url))
-    tab.view.webContents.loadURL(url).catch(() => {})
+    const version = tab.navigationVersion = (tab.navigationVersion ?? 0) + 1
+    tab.view.webContents.loadURL(url).catch((error: Error & { errno?: number }) => {
+      if (!this.tabs.has(id) || tab.navigationVersion !== version || tab.state.url !== url || error.errno === -3) return
+      this.failNavigation(tab, url, error.errno ?? -2, error.message)
+    })
     this.sync()
   }
 
@@ -119,12 +129,13 @@ export class BrowserManager {
     this.withContents(id, (wc) => wc.reload())
   }
 
-  /** Only the trusted app renderer can approve the exact failed certificate shown to the user. */
+  /** App UI and browser warning refs approve only the exact currently failed certificate. */
   proceedCertificate(id: string, fingerprint: string): void {
     const tab = this.tabs.get(id)
     const failure = tab?.state.certificateError
     if (!tab || !failure || failure.fingerprint !== fingerprint) return
     this.certificateExceptions.set(originOf(failure.url), fingerprint)
+    tab.state.certificatePending = true
     this.navigate(id, failure.url)
   }
 
@@ -212,7 +223,7 @@ export class BrowserManager {
     const wc = tab.view.webContents
     const { state } = tab
     const refresh = (): void => {
-      state.url = state.certificateError?.url || wc.getURL() || state.url
+      state.url = state.certificateError?.url || state.loadFailure?.url || wc.getURL() || state.url
       state.title = wc.getTitle() || state.url || 'New tab'
       state.loading = wc.isLoading()
       state.canGoBack = wc.navigationHistory.canGoBack()
@@ -229,8 +240,9 @@ export class BrowserManager {
       const origin = originOf(url)
       const fingerprint = certificate.fingerprint
       const approved = this.certificateExceptions.get(origin) === fingerprint
+      if (isMainFrame) tab.lastCertificate = { url, error, fingerprint, issuer: certificate.issuerName }
       if (approved) {
-        if (isMainFrame) { state.insecure = true; state.certificateError = null }
+        if (isMainFrame) state.insecure = true
         callback(true)
         this.emit()
         return
@@ -239,13 +251,18 @@ export class BrowserManager {
         state.url = url
         state.insecure = true
         state.certificateError = { url, error, fingerprint, issuer: certificate.issuerName }
+        state.certificatePending = false
         this.sync()
       }
       callback(false)
     })
     wc.on('did-start-navigation', (_event, url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
-      state.certificateError = null
+      if (state.certificateError?.url !== url) {
+        state.certificateError = null
+        state.certificatePending = false
+      }
+      state.loadFailure = null
       state.insecure = this.certificateExceptions.has(originOf(url))
     })
     wc.on('did-start-loading', () => {
@@ -253,7 +270,15 @@ export class BrowserManager {
       refresh()
     })
     wc.on('did-stop-loading', refresh)
-    wc.on('did-navigate', refresh)
+    wc.on('did-navigate', (_event, url, code, statusText) => {
+      state.url = url
+      state.certificateError = null
+      state.certificatePending = false
+      state.loadFailure = code >= 400 ? { url, code, description: `HTTP ${code}${statusText ? ` ${statusText}` : ''}` } : null
+      state.error = state.loadFailure?.description ?? null
+      refresh()
+      this.sync()
+    })
     wc.on('did-navigate-in-page', refresh)
     wc.on('page-title-updated', refresh)
     wc.on('page-favicon-updated', (_e, favicons) => {
@@ -262,8 +287,7 @@ export class BrowserManager {
     })
     wc.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
       if (!isMainFrame || code === -3) return
-      state.error = `${description} (${code}) ${url}`
-      refresh()
+      this.failNavigation(tab, url, code, description)
     })
     wc.on('render-process-gone', (_e, details) => {
       state.error = `Page crashed: ${details.reason}`
@@ -272,11 +296,25 @@ export class BrowserManager {
     attachShortcuts(wc, this.win)
   }
 
+  private failNavigation(tab: Tab, url: string, code: number, description: string): void {
+    const state = tab.state
+    state.url = url
+    state.loading = false
+    state.certificatePending = false
+    state.error = `${description} (${code}) ${url}`
+    if (code <= -200 && code > -300 && tab.lastCertificate?.url === url) {
+      state.certificateError = { ...tab.lastCertificate, error: description }
+      state.insecure = true
+      this.certificateExceptions.delete(originOf(url))
+    } else if (!state.certificateError) state.loadFailure = { url, code, description }
+    this.sync()
+  }
+
   private sync(): void {
     const tab = this.activeId ? this.tabs.get(this.activeId) : undefined
     const { rect, visible } = this.viewport
 
-    if (!tab || tab.state.certificateError || tab.state.projectId !== this.projectId || !tab.state.url || !visible || !rect || rect.width <= 0 || rect.height <= 0) {
+    if (!tab || tab.state.certificateError || tab.state.loadFailure || tab.state.projectId !== this.projectId || !tab.state.url || !visible || !rect || rect.width <= 0 || rect.height <= 0) {
       this.detach()
     } else {
       if (this.attachedId !== tab.state.id) {

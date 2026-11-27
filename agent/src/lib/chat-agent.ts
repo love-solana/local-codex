@@ -1,3 +1,6 @@
+import { compactingModel } from './context-compaction'
+import { reasoningOptions, withReasoning } from './reasoning'
+import type { ReasoningConfig } from '../../../src/shared/reasoning'
 import { scheduleReceipt } from '../../../src/shared/schedule-output'
 import { isStepCount, tool, ToolLoopAgent, type ToolSet } from 'ai'
 import { mcpToolSet } from './mcp'
@@ -45,6 +48,9 @@ export function approvalPolicy(tools: ToolSet, autoApprove: boolean): Record<str
 }
 
 export async function createChatAgent(options: {
+  contextWindow?: number
+  reasoningEffort?: string
+  reasoningConfig?: ReasoningConfig
   selection: ModelSelection
   ctx: ToolContext
   instructions: string
@@ -55,8 +61,13 @@ export async function createChatAgent(options: {
   const mcp = await mcpToolSet()
   Object.assign(tools, mcp.tools)
 
+  const base = createLanguageModel(selection.provider, selection.modelId)
+  const model = compactingModel(withReasoning(base, reasoningOptions(selection.provider.kind, selection.modelId, options.reasoningConfig, options.reasoningEffort)), {
+    threadId: ctx.threadId, providerId: selection.provider.id, modelId: selection.modelId, requestId: ctx.requestId, contextWindow: options.contextWindow,
+    summaryModel: withReasoning(base, reasoningOptions(selection.provider.kind, selection.modelId, options.reasoningConfig, 'low'))
+  })
   return new ToolLoopAgent({
-    model: recoveringModel(createLanguageModel(selection.provider, selection.modelId), ctx.requestId, { maxRetries: ctx.retryLimit }),
+    model: recoveringModel(model, ctx.requestId, { maxRetries: ctx.retryLimit }),
     maxRetries: 0,
     instructions: options.instructions,
     tools,

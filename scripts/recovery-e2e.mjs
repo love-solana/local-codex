@@ -72,8 +72,10 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/integration`)
+  await page.getByRole('button', { name: 'Select reasoning effort', exact: true }).click()
   await page.getByRole('button', { name: 'Choose model', exact: true }).waitFor()
   assert.match(await page.getByRole('button', { name: 'Choose model', exact: true }).innerText(), /mock-agent/)
+  await page.keyboard.press('Escape')
   await page.getByText('No changes in the last turn', { exact: true }).waitFor()
   const composer = page.getByPlaceholder('Ask anything, or tell the agent what to do')
   const screenshotDir = path.join(root, 'out/recovery-verification')
