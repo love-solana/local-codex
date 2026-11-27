@@ -5,10 +5,13 @@ import { isStepCount, jsonSchema, tool, type ModelMessage, type ToolSet } from '
 import { getWritable } from 'workflow'
 import { TOOL_DEFS, toolNamesFor, type ToolContext, type ToolDef } from '../src/lib/tool-defs'
 import { ProviderModel } from './model'
-import { callMcpToolStep, listMcpToolsStep, runToolStep } from './steps'
+import { callMcpToolStep, listMcpToolsStep, runToolStep, selectedMcpServersStep } from './steps'
 import { finishFailure } from '../../src/shared/chat-errors'
 
+import { onDemandMcpTools, type McpSelection } from '../src/lib/mcp-selection'
+
 export interface AgentRunInput {
+  mcpSelection?: McpSelection
   messages: ModelMessage[]
   providerId: string
   providerKind: string
@@ -57,7 +60,10 @@ export async function agentWorkflow(input: AgentRunInput): Promise<AgentRunOutpu
     }) as ToolSet[string]
   }
 
-  for (const def of await listMcpToolsStep()) {
+  if (input.mcpSelection?.loading === 'on-demand') {
+    Object.assign(tools, onDemandMcpTools(await selectedMcpServersStep(input.mcpSelection.serverIds),
+      (id) => listMcpToolsStep([id]), callMcpToolStep))
+  } else for (const def of await listMcpToolsStep(input.mcpSelection?.serverIds)) {
     tools[def.name] = tool({
       description: def.description,
       inputSchema: jsonSchema(def.inputSchema as never),

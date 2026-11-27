@@ -44,7 +44,7 @@ export function summarizeToolActivities(parts: readonly ActivityPart[], running:
     else if (name === 'search_files') searches++
     else if (name === 'run_command') commands++
     else if (name.startsWith('browser_') || name === 'web_fetch') browser++
-    else if (name === 'run_python') scripts++
+    else if (name === 'run_python' || name === 'read_files_by_python') scripts++
     else if (name === 'schedule_task') schedules++
     else other++
   }

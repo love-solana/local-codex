@@ -2,10 +2,14 @@
 name = "ebb-worker"
 version = "0.1.0"
 description = "Python execution worker for the desktop agent and scheduled jobs"
-requires-python = ">=3.11"
+requires-python = ">=3.14,<3.15"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.32",
+    "pandas>=2.2",
+    "openpyxl>=3.1",
+    "numpy>=2.0",
+    "lxml>=5.3",
 ]
 
 [tool.uv]

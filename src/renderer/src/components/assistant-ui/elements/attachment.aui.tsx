@@ -3,10 +3,13 @@
 import {
   type PropsWithChildren,
   useState,
+  useRef,
   type FC,
   isValidElement,
 } from "react";
 import {
+  ChevronLeft,
+  ChevronRight,
   XIcon,
   PlusIcon,
   FileText,
@@ -47,7 +50,7 @@ const AttachmentPreview: FC<AttachmentPreviewProps> = ({ src, name }) => {
       src={src}
       alt={`Preview of ${name}`}
       className={cn(
-        "block h-auto max-h-[80vh] w-auto max-w-full rounded-sm object-contain transition-opacity duration-300 motion-reduce:transition-none",
+        "block h-auto max-h-[calc(94dvh-5rem)] w-auto max-w-full rounded-sm object-contain transition-opacity duration-300 motion-reduce:transition-none",
         isLoaded
           ? "aui-attachment-preview-image-loaded opacity-100"
           : "aui-attachment-preview-image-loading opacity-0",
@@ -67,10 +70,23 @@ const AttachmentPreviewDialog: FC<AttachmentPreviewDialogProps> = ({
   src,
   name,
 }) => {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [gallery, setGallery] = useState<{ src: string; name: string }[]>([]);
+  const [index, setIndex] = useState(0);
   if (!src) return children;
+  const current = gallery[index] ?? { src, name };
+  const move = (step: number) => setIndex((i) => (i + step + gallery.length) % gallery.length);
+  const collect = () => {
+    const scope = anchor.current?.closest('.aui-root') ?? document;
+    const images = Array.from(scope.querySelectorAll<HTMLElement>('[data-preview-src]')).map((el) => ({ src: el.dataset.previewSrc!, name: el.dataset.previewName ?? 'Image' }));
+    const selected = images.findIndex((image) => image.src === src);
+    setGallery(images.length ? images : [{ src, name }]);
+    setIndex(Math.max(0, selected));
+  };
 
   return (
     <Dialog>
+      <span ref={anchor} className="contents" onClickCapture={collect}>
       <DialogTrigger
         nativeButton={false}
         className="aui-attachment-preview-trigger cursor-zoom-in"
@@ -82,12 +98,21 @@ const AttachmentPreviewDialog: FC<AttachmentPreviewDialogProps> = ({
           )
         }
       />
-      <DialogContent className="aui-attachment-preview-dialog-content [&>button]:bg-foreground/60 [&>button]:hover:bg-foreground/80 [&_svg]:text-background p-2 sm:max-w-3xl [&>button]:rounded-full [&>button]:p-1 [&>button]:opacity-100 [&>button]:ring-0!">
+      </span>
+      <DialogContent className="aui-attachment-preview-dialog-content flex h-[94dvh] w-[96vw] max-w-none flex-col gap-3 bg-background/95 p-4 sm:max-w-none [&>button]:rounded-full">
+        <div className="flex h-8 shrink-0 items-center gap-3 pr-10" onKeyDown={(event) => { if (gallery.length > 1 && ['ArrowLeft', 'ArrowRight'].includes(event.key)) { event.preventDefault(); move(event.key === 'ArrowLeft' ? -1 : 1); } }}>
+          <span className="min-w-0 flex-1 truncate text-sm text-foreground">{current.name}</span>
+          {gallery.length > 1 && <span className="text-xs text-muted-foreground">{index + 1} / {gallery.length}</span>}
+        </div>
         <DialogTitle className="aui-sr-only sr-only">
-          Preview {name}
+          Preview {current.name}
         </DialogTitle>
-        <div className="aui-attachment-preview bg-background relative mx-auto flex max-h-[80dvh] w-full items-center justify-center overflow-hidden rounded-sm">
-          <AttachmentPreview src={src} name={name} />
+        <div tabIndex={0} onKeyDown={(event) => { if (gallery.length > 1 && ['ArrowLeft', 'ArrowRight'].includes(event.key)) { event.preventDefault(); move(event.key === 'ArrowLeft' ? -1 : 1); } }} className="aui-attachment-preview relative flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden rounded-lg outline-none">
+          <AttachmentPreview key={current.src} src={current.src} name={current.name} />
+          {gallery.length > 1 && <>
+            <button type="button" aria-label="Previous image" onClick={() => move(-1)} className="absolute left-1 grid size-10 place-items-center rounded-full border bg-background/85 text-foreground shadow-lg hover:bg-accent"><ChevronLeft className="size-5" /></button>
+            <button type="button" aria-label="Next image" onClick={() => move(1)} className="absolute right-1 grid size-10 place-items-center rounded-full border bg-background/85 text-foreground shadow-lg hover:bg-accent"><ChevronRight className="size-5" /></button>
+          </>}
         </div>
       </DialogContent>
     </Dialog>
@@ -125,6 +150,8 @@ const AttachmentUI: FC = () => {
     <TooltipProvider>
       <Tooltip>
         <AttachmentPrimitive.Root
+          data-preview-src={isImage ? src : undefined}
+          data-preview-name={name}
           className={cn(
             "aui-attachment-root relative",
             isComposer &&
@@ -196,7 +223,7 @@ const AttachmentRemove: FC<{ name: string }> = ({ name }) => {
       render={
         <TooltipIconButton
           tooltip={`Remove ${name}`}
-          className="aui-attachment-tile-remove absolute end-1 top-1 size-5 rounded-full bg-black/50! text-white after:absolute after:-inset-1.5 hover:bg-black/70! hover:text-white! active:scale-[0.96] motion-reduce:transition-none"
+          className="aui-attachment-tile-remove absolute end-1 top-1 size-5 rounded-full bg-black/50! text-white after:absolute after:-inset-0.5 hover:bg-black/70! hover:text-white! active:scale-[0.96] motion-reduce:transition-none"
           side="top"
         />
       }

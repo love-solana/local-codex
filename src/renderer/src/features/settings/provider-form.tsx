@@ -40,9 +40,17 @@ export function ProviderForm({ open, provider, onOpenChange, onSaved }: Provider
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selectOpen, setSelectOpen] = useState(false)
+  const [threshold, setThreshold] = useState(75)
+  const [overrides, setOverrides] = useState<Record<string, number>>({})
+  const [thresholdModel, setThresholdModel] = useState('')
+  const [strategy, setStrategy] = useState('summarize')
 
   useEffect(() => {
     if (!open) return
+    setThreshold(typeof provider?.options?.compact_threshold === 'number' ? provider.options.compact_threshold : 75)
+    setOverrides((provider?.options?.compact_thresholds as Record<string, number> | undefined) ?? {})
+    setThresholdModel('')
+    setStrategy(String(provider?.options?.compact_strategy ?? 'summarize'))
     setName(provider?.name ?? '')
     setKind(provider?.kind ?? 'ollama')
     setBaseUrl(provider?.base_url || PROVIDER_DEFAULT_URLS[provider?.kind ?? 'ollama'])
@@ -85,7 +93,7 @@ export function ProviderForm({ open, provider, onOpenChange, onSaved }: Provider
     setSaving(true)
     setError(null)
     try {
-      const body = { name: name.trim() || PROVIDER_LABELS[kind], kind, base_url: baseUrl.trim(), enabled, models, ...(apiKey ? { api_key: apiKey } : {}) }
+      const body = { name: name.trim() || PROVIDER_LABELS[kind], kind, base_url: baseUrl.trim(), enabled, models, options: { ...provider?.options, compact_threshold: threshold, compact_thresholds: overrides, compact_strategy: strategy }, ...(apiKey ? { api_key: apiKey } : {}) }
       if (provider) await backendApi(`/providers/${provider.id}`, { method: 'PATCH', body })
       else await backendApi('/providers', { method: 'POST', body })
       onSaved()
@@ -134,6 +142,30 @@ export function ProviderForm({ open, provider, onOpenChange, onSaved }: Provider
             </div>
           </Field>
 
+          <div className="space-y-3 rounded-lg border p-3">
+            <Field label="Auto-compact at">
+              <select className="rounded-md border bg-background p-2 text-sm" value={thresholdModel} onChange={(event) => setThresholdModel(event.target.value)}>
+                <option value="">All models</option>
+                {[...new Set([...(models ?? []), ...available.map((model) => model.id), ...Object.keys(overrides)])].map((id) => <option key={id} value={id}>{id}</option>)}
+              </select>
+            </Field>
+            <div className="flex items-center gap-3">
+              <input aria-label="Auto-compact percentage" className="flex-1 accent-brand" type="range" min={25} max={95} value={overrides[thresholdModel] ?? threshold} onChange={(event) => {
+                const value = Number(event.target.value)
+                if (thresholdModel) setOverrides((old) => ({ ...old, [thresholdModel]: value }))
+                else setThreshold(value)
+              }} />
+              <span className="text-sm tabular-nums">{overrides[thresholdModel] ?? threshold}%</span>
+              {thresholdModel && Object.hasOwn(overrides, thresholdModel) && <Button type="button" variant="ghost" size="sm" onClick={() => setOverrides(({ [thresholdModel]: _, ...rest }) => rest)}>Use default</Button>}
+            </div>
+            <Field label="When the chat is full">
+              <select className="rounded-md border bg-background p-2 text-sm" value={strategy} onChange={(event) => setStrategy(event.target.value)}>
+                <option value="summarize">Summarize older turns</option>
+                <option value="drop">Drop oldest turns from context</option>
+                <option value="reset">Use latest turn only</option>
+              </select>
+            </Field>
+          </div>
           <label className="flex items-center gap-3 text-[13px]">
             <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Available for chat" /> Available for chat and agents
           </label>

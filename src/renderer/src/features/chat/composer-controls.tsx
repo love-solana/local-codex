@@ -1,6 +1,7 @@
+import { ComposerMenu } from './composer-menu'
 import { useState, type ComponentType } from 'react'
 import { Popover } from '@base-ui/react/popover'
-import { RotateCcw, Zap } from 'lucide-react'
+import { Loader2, RotateCcw, Zap } from 'lucide-react'
 import { effortLabel, reasoningConfig, selectedEffort } from '@shared/reasoning'
 import { useAui, useAuiState } from '@assistant-ui/react'
 import { Bot, Check, ChevronDown, FolderOpen, FolderPlus, Hand, Laptop, MessageSquare, Settings2, ShieldCheck, Sparkles, SquareTerminal } from 'lucide-react'
@@ -55,16 +56,32 @@ function ModeToggle() {
   )
 }
 
-function ModelPicker({ embedded = false }: { embedded?: boolean }) {
+function ModelListStatus() {
+  const loading = useChatData((s) => s.modelsLoading)
+  const failed = useChatData((s) => s.modelsLoadFailed)
+  const hasModels = useChatData((s) => s.models.some((group) => group.models.length > 0))
+  const hasProviders = useChatData((s) => s.models.length > 0)
+
+  if (!loading && !failed && hasModels) return null
+  return (
+    <div role="status" className="flex min-h-8 items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+      {loading && <Loader2 aria-hidden="true" className="size-3.5 shrink-0 motion-safe:animate-spin" />}
+      {loading ? (hasModels ? 'Refreshing models…' : 'Loading models…') : failed ? 'Could not load models. Reopen to retry.' : hasProviders ? 'No models available.' : 'No providers configured.'}
+    </div>
+  )
+}
+
+function ModelPicker() {
   const [open, setOpen] = useOverlayMenu()
   const groups = useChatData((s) => s.models)
   const loading = useChatData((s) => s.modelsLoading)
+  const failed = useChatData((s) => s.modelsLoadFailed)
   const openSettings = useChatData((s) => s.openSettings)
   const model = useChatPrefs((s) => s.model)
   const setModel = useChatPrefs((s) => s.setModel)
-  const empty = !groups.some((g) => g.models.length)
+  const empty = groups.length === 0
 
-  if (empty && !loading) {
+  if (empty && !loading && !failed && !open && !model) {
     return (
       <Button variant="ghost" size="sm" onClick={() => openSettings('providers')}>
         <Sparkles /> Add AI provider
@@ -73,12 +90,16 @@ function ModelPicker({ embedded = false }: { embedded?: boolean }) {
   }
 
   return (
-    <DropdownMenu open={open} onOpenChange={setOpen}>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className={embedded ? "h-7 w-full min-w-0 justify-center text-xs text-muted-foreground" : "max-w-28 min-w-0 @[520px]:max-w-56"} aria-label="Choose model" />}>
-        {!embedded && <Sparkles />} <span className="min-w-0 truncate">{model?.modelId ?? (loading ? 'Loading models…' : 'Choose model')}</span>
+    <DropdownMenu open={open} onOpenChange={(next) => {
+      setOpen(next)
+      if (next) refreshModelList()
+    }}>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="sm" className="max-w-28 min-w-0 @[520px]:max-w-56" aria-label="Choose model" />}>
+        <Sparkles /> <span className="min-w-0 truncate">{model?.modelId ?? (loading ? 'Loading models…' : 'Choose model')}</span>
         <ChevronDown className="size-3" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" layer={embedded ? 60 : 50} className="max-h-96 w-72 overflow-y-auto">
+      <DropdownMenuContent side="top" align="end" className="max-h-96 w-72 overflow-y-auto">
+        <ModelListStatus />
         {groups.map((g) => (
           <div key={g.providerId}>
             <DropdownMenuLabel className="flex items-center justify-between">
@@ -109,8 +130,15 @@ function ModelPicker({ embedded = false }: { embedded?: boolean }) {
   )
 }
 
+function refreshModelList() {
+  void useChatData.getState().loadModels(true).catch(() => {})
+}
+
 export function ReasoningPicker() {
   const [open, setOpen] = useOverlayMenu()
+  const [showModels, setShowModels] = useState(false)
+  const setModel = useChatPrefs((s) => s.setModel)
+  const openSettings = useChatData((s) => s.openSettings)
   const model = useChatPrefs((s) => s.model)
   const saved = useChatPrefs((s) => s.reasoningEfforts)
   const setEffort = useChatPrefs((s) => s.setReasoningEffort)
@@ -121,26 +149,57 @@ export function ReasoningPicker() {
   if (!config?.efforts.length || !model) return <ModelPicker />
   const value = selectedEffort(config, saved[JSON.stringify([model.providerId, model.modelId])])
   const index = value ? config.efforts.indexOf(value) : -1
+  const progress = Math.max(0, index) / Math.max(1, config.efforts.length - 1)
+  const thumbSize = 28
+  const threeLevels = config.efforts.length === 3
+  // The native thumb center travels between two half-thumb insets.
+  const fillWidth = threeLevels
+    ? (index < 0 ? 0 : `${25 + progress * 50}%`)
+    : (index <= 0 ? 0 : `calc(${progress * 100}% + ${(0.5 - progress) * thumbSize}px)`)
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger render={<Button variant="ghost" size="sm" aria-label="Select reasoning effort" className="text-muted-foreground" />}>
-        <Zap /><span>{value ? effortLabel(value) : 'Select effort'}</span>
+    <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); if (!next) setShowModels(false) }}>
+      <Popover.Trigger render={<Button variant="ghost" size="sm" aria-label="Select reasoning effort" title={model.modelId} className="max-w-44 min-w-0 @[520px]:max-w-64" />}>
+        <span className="min-w-0 truncate">{model.modelId}</span><span className="shrink-0 text-muted-foreground">{value ? effortLabel(value) : 'Default'}</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" align="end" sideOffset={8} className="z-50">
           <Popover.Popup className="w-64 rounded-2xl border bg-popover p-3 text-popover-foreground shadow-xl outline-none">
+            {showModels ? (
+              <>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setShowModels(false)}>← Reasoning effort</Button>
+                <div className="mt-1 max-h-[min(24rem,55vh)] overflow-y-auto" aria-label="Available models">
+                  <ModelListStatus />
+                  {groups.map((group) => (
+                    <div key={group.providerId}>
+                      <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+                        <span className="min-w-0 flex-1 truncate" title={group.providerName}>{group.providerName}</span>
+                        {group.error && <span className="shrink-0 text-destructive" title={group.error}>Unavailable</span>}
+                      </div>
+                      {group.models.map((item) => (
+                        <button key={item.id} type="button" title={item.id} aria-pressed={model.providerId === group.providerId && model.modelId === item.id} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent aria-pressed:bg-accent" onClick={() => { setModel({ providerId: group.providerId, modelId: item.id }); setShowModels(false) }}>
+                          <span className="min-w-0 flex-1 truncate">{item.id}</span>
+                          {model.providerId === group.providerId && model.modelId === item.id && <Check className="size-3 shrink-0" />}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+                <Button type="button" variant="ghost" size="sm" onClick={() => { setOpen(false); setShowModels(false); openSettings('providers') }}>Manage providers</Button>
+              </>
+            ) : <>
             <div className="flex items-center justify-between">
               <Zap className="size-3.5 text-muted-foreground" />
               <Popover.Title className="text-sm font-medium text-brand">{value ? effortLabel(value) : 'Provider default'}</Popover.Title>
               <button type="button" aria-label="Reset reasoning effort" title="Use provider default" onClick={() => setEffort()} className="rounded p-1 text-muted-foreground hover:bg-accent"><RotateCcw className="size-3.5" /></button>
             </div>
-            <div className="mb-3"><ModelPicker embedded /></div>
-            <div className="relative flex h-8 items-center rounded-full bg-muted px-3">
-              <div className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-brand" style={{ width: index < 0 ? '0%' : `${(index + 1) / config.efforts.length * 100}%` }} />
-              <div className="pointer-events-none relative flex w-full justify-between">{config.efforts.map((effort) => <span key={effort} className="size-1 rounded-full bg-foreground/30" />)}</div>
-              <input type="range" min={0} max={config.efforts.length - 1} step={1} value={Math.max(0, index)} aria-label="Reasoning effort" aria-valuetext={value ? effortLabel(value) : 'Provider default'} onChange={(e) => setEffort(config.efforts[Number(e.target.value)])} className="absolute inset-0 z-10 h-8 w-full cursor-pointer appearance-none rounded-full bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-slider-thumb]:size-7 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow" />
+            <Button type="button" variant="ghost" size="sm" aria-label="Choose model" className="mb-3 w-full" onClick={() => { setShowModels(true); refreshModelList() }}><span className="min-w-0 truncate">{model.modelId}</span><ChevronDown /></Button>
+            <div className="relative flex h-6 items-center rounded-full bg-muted" style={{ paddingInline: (thumbSize - 4) / 2 }}>
+              <div className="pointer-events-none absolute inset-y-0 left-0 rounded-l-full bg-brand" style={{ width: fillWidth }} />
+              <div className={cn('pointer-events-none flex justify-between', threeLevels ? 'absolute inset-x-1/4 -mx-0.5' : 'relative w-full')}>{config.efforts.map((effort) => <span key={effort} className="size-1 rounded-full bg-foreground/30" />)}</div>
+              <input type="range" min={0} max={config.efforts.length - 1} step={1} value={Math.max(0, index)} aria-label="Reasoning effort" aria-valuetext={value ? effortLabel(value) : 'Provider default'} onChange={(e) => setEffort(config.efforts[Number(e.target.value)])} style={threeLevels ? { left: `calc(25% - ${thumbSize / 2}px)`, width: `calc(50% + ${thumbSize}px)` } : undefined} className="absolute inset-x-0 top-1/2 z-10 h-7 w-full -translate-y-1/2 cursor-pointer appearance-none rounded-full bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-slider-thumb]:size-7 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow" />
             </div>
             <div className="mt-2 flex flex-wrap justify-center gap-1">{config.efforts.map((effort) => <button type="button" key={effort} aria-pressed={value === effort} onClick={() => setEffort(effort)} className={cn('rounded px-1.5 py-1 text-[10px] hover:bg-accent', value === effort ? 'text-brand' : 'text-muted-foreground')}>{effortLabel(effort)}</button>)}</div>
+            </>}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -173,6 +232,7 @@ function ApproveToggle() {
 export function ComposerExtra() {
   return (
     <div className="flex min-w-0 flex-1 items-center gap-1">
+      <ComposerMenu />
       <ApproveToggle />
       <div className="ml-auto flex min-w-0 items-center gap-1">
         <ModeToggle />

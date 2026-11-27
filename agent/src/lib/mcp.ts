@@ -72,7 +72,12 @@ async function connection(server: McpServerRecord): Promise<Connection> {
   return pending
 }
 
-async function activeConnections(): Promise<{ connections: Connection[]; errors: string[] }> {
+export async function selectedMcpServers(serverIds?: string[]): Promise<McpServerRecord[]> {
+  const servers = await listMcpServers()
+  return servers.filter((s) => s.enabled && (serverIds === undefined || serverIds.includes(s.id)))
+}
+
+async function activeConnections(serverIds?: string[]): Promise<{ connections: Connection[]; errors: string[] }> {
   const servers = await listMcpServers().catch(() => [] as McpServerRecord[])
   const enabledIds = new Set(servers.filter((s) => s.enabled).map((s) => s.id))
   for (const [id, pending] of connections) {
@@ -81,19 +86,20 @@ async function activeConnections(): Promise<{ connections: Connection[]; errors:
       pending.then((c) => c.client.close()).catch(() => {})
     }
   }
-  const results = await Promise.allSettled(servers.filter((s) => s.enabled).map(connection))
+  const selected = servers.filter((s) => s.enabled && (serverIds === undefined || serverIds.includes(s.id)))
+  const results = await Promise.allSettled(selected.map(connection))
   const errors: string[] = []
   const ok: Connection[] = []
   results.forEach((r, i) => {
     if (r.status === 'fulfilled') ok.push(r.value)
-    else errors.push(`${servers.filter((s) => s.enabled)[i].name}: ${r.reason?.message ?? r.reason}`)
+    else errors.push(`${selected[i].name}: ${r.reason?.message ?? r.reason}`)
   })
   return { connections: ok, errors }
 }
 
 /** Ready-to-use AI SDK tools for the in-memory chat agent. */
-export async function mcpToolSet(): Promise<{ tools: ToolSet; errors: string[] }> {
-  const { connections: conns, errors } = await activeConnections()
+export async function mcpToolSet(serverIds?: string[]): Promise<{ tools: ToolSet; errors: string[] }> {
+  const { connections: conns, errors } = await activeConnections(serverIds)
   const tools: ToolSet = {}
   for (const conn of conns) {
     try {
@@ -107,8 +113,8 @@ export async function mcpToolSet(): Promise<{ tools: ToolSet; errors: string[] }
 }
 
 /** Plain, serializable tool definitions for the durable workflow agent. */
-export async function listMcpToolDefs(): Promise<McpToolDef[]> {
-  const { connections: conns } = await activeConnections()
+export async function listMcpToolDefs(serverIds?: string[]): Promise<McpToolDef[]> {
+  const { connections: conns } = await activeConnections(serverIds)
   const defs: McpToolDef[] = []
   for (const conn of conns) {
     const listed = await conn.client.listTools().catch(() => null)
@@ -129,7 +135,7 @@ export async function listMcpToolDefs(): Promise<McpToolDef[]> {
 export async function callMcpTool(serverId: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const servers = await listMcpServers()
   const server = servers.find((s) => s.id === serverId)
-  if (!server) throw new Error('MCP server no longer exists')
+  if (!server?.enabled) throw new Error('MCP server is unavailable or disabled')
   const conn = await connection(server)
   const result = await conn.client.callTool({ name: tool, arguments: args })
   const content = (result as { content?: { type: string; text?: string }[] }).content

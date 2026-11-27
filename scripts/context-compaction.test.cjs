@@ -35,6 +35,13 @@ const summaryResponse = () => ({ stream: new ReadableStream({ start(controller) 
 const options = (threadId) => ({ threadId, providerId: 'test', modelId: 'test', directory, contextWindow: 4096 })
 const response = () => ({ stream: new ReadableStream({ start(controller) { for (const part of [{ type: 'stream-start', warnings: [] }, { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'Continued safely.' }, { type: 'text-end', id: 't' }, { type: 'finish', finishReason: { unified: 'stop' }, usage: {} }]) controller.enqueue(part); controller.close() } }) })
 const consume = async (stream) => { const result = []; for await (const part of stream) result.push(part); return result }
+test('a first-turn token estimate never blocks the request before the provider can validate it', async () => {
+  let calls = 0
+  const prompt = [text('system', 'Tool instructions '.repeat(1200)), text('user', 'What tools do you have?')]
+  const model = compactingModel(fake({ doGenerate: async () => { calls++; return { content: [{ type: 'text', text: 'Available tools' }] } } }), options('first-turn'))
+  await model.doGenerate({ prompt })
+  assert.equal(calls, 1)
+})
 
 test('safe cuts never split a tool call and its result or discard a pending approval', () => {
   const prompt = [text('user', 'Edit once'), { role: 'assistant', content: [{ type: 'tool-call', toolCallId: '1', toolName: 'write_file', input: {} }] }, { role: 'tool', content: [{ type: 'tool-result', toolCallId: '1', toolName: 'write_file', output: { type: 'text', value: 'written' } }] }, text('assistant', 'Done')]

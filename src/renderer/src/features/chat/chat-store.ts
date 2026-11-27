@@ -60,6 +60,7 @@ interface ChatData {
   projects: Project[]
   models: ModelGroup[]
   modelsLoading: boolean
+  modelsLoadFailed: boolean
   scheduledOpen: boolean
   setScheduledOpen(open: boolean): void
   settingsOpen: boolean
@@ -69,12 +70,14 @@ interface ChatData {
   openThread(id: string): void
   clearPendingThread(): void
   loadProjects(): Promise<void>
-  loadModels(): Promise<void>
+  loadModels(refresh?: boolean): Promise<void>
   addProject(path: string): Promise<Project>
   removeProject(id: string): Promise<void>
   openSettings(section?: SettingsSection): void
   closeSettings(): void
 }
+
+let modelLoadId = 0
 
 export const useChatData = create<ChatData>((set, get) => ({
   threadActivity: {},
@@ -82,6 +85,7 @@ export const useChatData = create<ChatData>((set, get) => ({
   projects: [],
   models: [],
   modelsLoading: false,
+  modelsLoadFailed: false,
   scheduledOpen: false,
   setScheduledOpen: (scheduledOpen) => set({ scheduledOpen }),
   settingsOpen: false,
@@ -94,10 +98,12 @@ export const useChatData = create<ChatData>((set, get) => ({
     set({ projects: await backendApi<Project[]>('/projects') })
   },
 
-  async loadModels() {
-    set({ modelsLoading: true })
+  async loadModels(refresh = false) {
+    const loadId = ++modelLoadId
+    set({ modelsLoading: true, modelsLoadFailed: false })
     try {
-      const models = await agentApi<ModelGroup[]>('/api/models')
+      const models = await agentApi<ModelGroup[]>(refresh ? '/api/models?refresh=1' : '/api/models')
+      if (loadId !== modelLoadId) return
       set({ models })
       const prefs = useChatPrefs.getState()
       const current = prefs.model
@@ -106,8 +112,11 @@ export const useChatData = create<ChatData>((set, get) => ({
         const first = models.find((g) => g.models.length)
         prefs.setModel(first ? { providerId: first.providerId, modelId: first.models[0].id } : null)
       }
+    } catch (error) {
+      if (loadId === modelLoadId) set({ modelsLoadFailed: true })
+      throw error
     } finally {
-      set({ modelsLoading: false })
+      if (loadId === modelLoadId) set({ modelsLoading: false })
     }
   },
 

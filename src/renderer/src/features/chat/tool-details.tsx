@@ -21,8 +21,8 @@ export function toolResultFailed(result: unknown) {
 }
 
 export function activityLabel(toolName: string, args: ToolArgs, fallback: string, running: boolean, failed: boolean): string {
-  if (toolName === 'run_command') return `${failed ? 'Command failed · ' : ''}${textValue(args.command) || (running ? 'Running command…' : 'Shell command')}`
-  if (toolName === 'run_python') return failed ? 'Python script failed' : fallback
+  if (toolName === 'run_command') return `${textValue(args.command) || (running ? 'Running command…' : 'Shell command')}`
+  if (toolName === 'run_python' || toolName === 'read_files_by_python') return failed ? (toolName === 'read_files_by_python' ? 'Data analysis' : 'Python script') : fallback
   if (['read_file', 'write_file', 'edit_file'].includes(toolName)) return `${fallback} · ${basename(args.path)}`
   if (toolName === 'list_files') return `${running ? 'Exploring' : 'Explored'} ${textValue(args.path) || 'project files'}`
   if (toolName === 'search_files') return `${running ? 'Searching' : 'Searched'} for “${textValue(args.pattern)}”`
@@ -91,10 +91,10 @@ export function ShellToolDetails({ args, result, running }: ToolDetailsProps) {
   return <section className="overflow-hidden rounded-xl border bg-muted/35" aria-label="Shell command">
     <header className="flex items-center justify-between gap-3 px-3 py-2 text-xs text-muted-foreground"><span className="capitalize">{shell === 'powershell' ? 'PowerShell' : shell === 'cmd' ? 'Command Prompt' : shell}</span><CopyButton value={`${command}\n${stdout}${stderr ? `\n${stderr}` : ''}`} /></header>
     <div className="space-y-3 px-3 pb-2"><Output><span className="select-none text-muted-foreground">$ </span>{command}</Output>{item.cwd ? <p className="truncate font-mono text-[10px] text-muted-foreground" title={textValue(item.cwd)}>{textValue(item.cwd)}</p> : null}
-      {stdout && <Output>{stdout}</Output>}{stderr && <div className="text-rose-600 dark:text-rose-300"><Output>{stderr}</Output></div>}{item.error ? <p className="text-xs text-destructive">{textValue(item.error)}</p> : null}
+      {stdout && <Output>{stdout}</Output>}{stderr && <div className="text-foreground/85"><Output>{stderr}</Output></div>}{item.error ? <p className="text-xs text-destructive">{textValue(item.error)}</p> : null}
       {item.outputTruncated ? <p className="text-xs text-muted-foreground">Output truncated.</p> : null}
     </div>
-    <footer className={cn('flex items-center justify-end gap-1.5 px-3 py-2 text-xs text-muted-foreground', failed && 'text-rose-400')}>
+    <footer className={cn('flex items-center justify-end gap-1.5 px-3 py-2 text-xs text-muted-foreground')}>
       {running ? <Loader2 className="size-3 animate-spin" /> : failed ? <XCircle className="size-3" /> : result !== undefined ? <Check className="size-3" /> : null}{status}{exitCode !== undefined && exitCode !== null && <span> · exit {textValue(exitCode)}</span>}{typeof item.durationMs === 'number' && <span> · {(item.durationMs / 1000).toFixed(1)}s</span>}
     </footer>
   </section>
@@ -156,7 +156,7 @@ export const TOOL_DETAIL_COMPONENTS: Record<string, ComponentType<ToolDetailsPro
   browser_evaluate: BrowserScriptDetails, browser_screenshot: BrowserScreenshotDetails, web_fetch: WebFetchDetails,
   list_files: FileListDetails, read_file: FileReadDetails, search_files: FileSearchDetails,
   write_file: FileWriteDetails, edit_file: FileEditDetails, run_command: ShellToolDetails,
-  run_python: PythonToolDetails, schedule_task: ScheduleDetails,
+  run_python: PythonToolDetails, read_files_by_python: PythonToolDetails, schedule_task: ScheduleDetails,
 }
 
 export function toolDetailsComponent(name: string) {

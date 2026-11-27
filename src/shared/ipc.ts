@@ -22,7 +22,8 @@ export const IPC = {
   app: {
     shortcut: 'app:shortcut',
     pickFolder: 'app:pick-folder',
-    openPath: 'app:open-path'
+    openPath: 'app:open-path',
+    saveChatFile: 'app:save-chat-file'
   },
   services: {
     state: 'services:state',

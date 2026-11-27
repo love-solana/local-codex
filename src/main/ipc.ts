@@ -3,8 +3,9 @@ import { IPC, type ServiceName, type Viewport } from '@shared/ipc'
 import type { BrowserManager } from './browser/browser-manager'
 import type { ServiceSupervisor } from './services'
 import { TerminalManager } from './terminals'
-import { realpath, readdir, readFile, stat } from 'node:fs/promises'
+import { copyFile, realpath, readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
+import { generatedFilePath } from './chat-files'
 
 const SERVICE_NAMES: ServiceName[] = ['backend', 'agent', 'worker']
 
@@ -94,6 +95,14 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
     return result.canceled ? null : (result.filePaths[0] ?? null)
   })
   handle(IPC.app.openPath, (target) => (isString(target) ? shell.openPath(target) : undefined))
+  handle(IPC.app.saveChatFile, async (chatId, name) => {
+    if (!isString(chatId) || !isString(name)) throw new Error('Invalid generated file')
+    const source = await generatedFilePath(services.filesDir, chatId, name)
+    const result = await dialog.showSaveDialog(win, { title: 'Save generated file', defaultPath: path.basename(source) })
+    if (result.canceled || !result.filePath) return null
+    if (path.resolve(source) !== path.resolve(result.filePath)) await copyFile(source, result.filePath)
+    return result.filePath
+  })
 
   handle(IPC.services.state, () => services.state())
   handle(IPC.services.restart, (name) => {
@@ -103,7 +112,7 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
 }
 
 export function unregisterIpc(): void {
-  for (const group of [IPC.browser, IPC.services, IPC.terminal, IPC.files, { a: IPC.app.pickFolder, b: IPC.app.openPath }]) {
+  for (const group of [IPC.browser, IPC.services, IPC.terminal, IPC.files, { a: IPC.app.pickFolder, b: IPC.app.openPath, c: IPC.app.saveChatFile }]) {
     for (const channel of Object.values(group)) ipcMain.removeHandler(channel)
   }
 }

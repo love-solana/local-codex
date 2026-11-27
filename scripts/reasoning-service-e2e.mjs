@@ -32,6 +32,10 @@ const backend = createServer(async (req, res) => {
     for await (const part of req) body += part
     modelRequest = JSON.parse(body)
     providerCalls++
+    if (modelRequest.stream !== true) {
+      res.end(JSON.stringify({ id: 'title', object: 'chat.completion', created: 1, model: modelRequest.model, choices: [{ index: 0, message: { role: 'assistant', content: 'A Generated Chat Title' }, finish_reason: 'stop' }] }))
+      return
+    }
     providerResponse = res
     res.on('close', () => { if (!res.writableEnded) providerClosed?.() })
     res.setHeader('Content-Type', 'text/event-stream')
@@ -125,10 +129,26 @@ try {
       const elapsed = Date.now() - stopped
       assert.equal(providerResponse.writableEnded, false, 'Upstream was disconnected, not completed')
       await new Promise((resolve) => setTimeout(resolve, 1200))
-      assert.equal(providerCalls, before + 1, 'Stop must not retry the provider request')
+      const title = await fetch(`${agentUrl}/api/threads/test-title/title`, {
+        method: 'POST', headers: { Authorization: 'Bearer test-ui', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ providerId: 'test', modelId: provider.models[0], messages: [{ role: 'user', parts: [{ type: 'text', text: 'Keep thinking until I stop.' }] }] })
+      })
+      assert.equal((await title.json()).title, 'Keep thinking until I stop.')
+      assert.equal(providerCalls, before + 1, 'Stop and subsequent title creation must not restart inference')
       console.log(`PASS ${mode}: HTTP abort closes upstream ${waiting ? 'before first token' : 'during reasoning'} in ${elapsed} ms; no retry.`)
     }
   }
+  const titleCalls = providerCalls
+  const generatedTitle = await fetch(`${agentUrl}/api/threads/test-title/title`, {
+    method: 'POST', headers: { Authorization: 'Bearer test-ui', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ completed: true, providerId: 'test', modelId: provider.models[0], messages: [
+      { role: 'user', parts: [{ type: 'text', text: 'Explain arithmetic' }] },
+      { role: 'assistant', parts: [{ type: 'text', text: 'Arithmetic uses numbers.' }] }
+    ] })
+  })
+  assert.equal((await generatedTitle.json()).title, 'A Generated Chat Title')
+  assert.equal(providerCalls, titleCalls + 1)
+  console.log('PASS title: finished response generates a title through the provider.')
   if (process.argv.includes('--browser')) {
     vite = await createViteServer({ configFile: false, root, cacheDir: path.join(root, 'out/stop-e2e/vite-cache'), resolve: { alias: { '@': path.join(root, 'src/renderer/src'), '@shared': path.join(root, 'src/shared') } }, plugins: [react(), tailwindcss(), {
       name: 'stop-preview', configureServer(server) {

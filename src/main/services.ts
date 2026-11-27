@@ -2,8 +2,9 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import net from 'node:net'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { app } from 'electron'
+import { writableFilesRoot } from './chat-files'
 import type { ServiceName, ServicesState, ServiceStatus } from '@shared/ipc'
 
 interface ServiceSpec {
@@ -52,6 +53,7 @@ function onPath(cmd: string): boolean {
  * fresh on every launch and the services only bind to 127.0.0.1.
  */
 export class ServiceSupervisor {
+  filesDir = ''
   readonly uiToken = randomBytes(24).toString('hex')
   readonly internalToken = randomBytes(24).toString('hex')
   private readonly services = new Map<ServiceName, Running>()
@@ -82,6 +84,7 @@ export class ServiceSupervisor {
     const resources = app.isPackaged ? join(process.resourcesPath, 'services') : null
     const dataDir = join(app.getPath('userData'), 'data')
     mkdirSync(dataDir, { recursive: true })
+    this.filesDir = await writableFilesRoot(join(app.isPackaged ? dirname(app.getPath('exe')) : root, 'data'), dataDir)
 
     const [backendPort, agentPort, workerPort] = [await freePort(), await freePort(), await freePort()]
     this.urls = {
@@ -91,6 +94,7 @@ export class ServiceSupervisor {
     }
     const shared = {
       EBB_DATA_DIR: dataDir,
+      EBB_FILES_DIR: this.filesDir,
       EBB_UI_TOKEN: this.uiToken,
       EBB_INTERNAL_TOKEN: this.internalToken,
       EBB_BACKEND_URL: this.urls.backend,
@@ -120,12 +124,14 @@ export class ServiceSupervisor {
         label: 'Python worker',
         port: workerPort,
         command: () => {
+          const bundled = resources ? join(resources, 'python-worker', `ebb-worker${EXE}`) : join(workerDir, 'runtime', 'ebb-worker', `ebb-worker${EXE}`)
           const venvPython = join(workerDir, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
           const env = { ...shared, EBB_WORKER_PORT: String(workerPort), PYTHONUNBUFFERED: '1' }
-          if (existsSync(venvPython)) return { cmd: venvPython, args: ['main.py'], cwd: workerDir, env }
+          if (bundled && existsSync(bundled)) return { cmd: bundled, args: [], cwd: dataDir, env }
           // The install folder may be read-only, so a packaged app keeps the venv in user data.
           const uvEnv = resources ? { ...env, UV_PROJECT_ENVIRONMENT: join(dataDir, 'worker-venv') } : env
           if (onPath('uv')) return { cmd: 'uv', args: ['run', '--project', workerDir, 'python', 'main.py'], cwd: workerDir, env: uvEnv }
+          if (existsSync(venvPython)) return { cmd: venvPython, args: ['main.py'], cwd: workerDir, env }
           return { error: 'Python worker needs uv (https://docs.astral.sh/uv/) or "npm run setup:worker".' }
         }
       },

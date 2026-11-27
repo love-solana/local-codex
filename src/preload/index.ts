@@ -57,6 +57,7 @@ const api = {
   },
   pickFolder: (): Promise<string | null> => ipcRenderer.invoke(IPC.app.pickFolder),
   openPath: (target: string): Promise<string> => ipcRenderer.invoke(IPC.app.openPath, target),
+  saveChatFile: (chatId: string, name: string): Promise<string | null> => ipcRenderer.invoke(IPC.app.saveChatFile, chatId, name),
   onShortcut: (callback: (shortcut: Shortcut) => void) => subscribe(IPC.app.shortcut, callback)
 }
 

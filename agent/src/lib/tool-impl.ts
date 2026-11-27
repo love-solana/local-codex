@@ -222,6 +222,18 @@ async function executeTool(name: ToolName, input: any, ctx: ToolContext): Promis
     }
     case 'run_command':
       return runShell(input.command, resolveInProject(ctx, input.cwd), input.timeoutSecs ?? 120, input.shell)
+    case 'read_files_by_python': {
+      if (!env.workerUrl) throw new Error('The Python worker is not running.')
+      if (!ctx.threadId) throw new Error('A chat is required for uploaded file analysis.')
+      const res = await fetch(`${env.workerUrl}/analyze`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.internalToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: ctx.threadId, code: input.code, timeout: input.timeoutSecs ?? 180 }),
+        signal: AbortSignal.timeout(((input.timeoutSecs ?? 180) + 15) * 1000)
+      })
+      if (!res.ok) throw new Error(`Python analysis error ${res.status}: ${(await res.text()).slice(0, 1000)}`)
+      return res.json()
+    }
     case 'run_python': {
       if (!env.workerUrl) throw new Error('The Python worker is not running.')
       const res = await fetch(`${env.workerUrl}/exec`, {

@@ -7,7 +7,7 @@ import { abortable, classifyChatError } from '../../../src/shared/chat-errors'
 import { env } from '../env'
 import { updateRecovery } from './model-recovery'
 import { compactionEvent } from './context-events'
-import { contextDecision } from './context-policy'
+import { contextDecision, contextInputLimit } from './context-policy'
 
 export interface ContextOptions {
   threadId?: string | null
@@ -15,6 +15,8 @@ export interface ContextOptions {
   modelId: string
   requestId?: string | null
   contextWindow?: number
+  threshold?: number
+  strategy?: 'summarize' | 'drop' | 'reset'
   directory?: string
   summaryModel?: LanguageModelV4
 }
@@ -55,7 +57,7 @@ export function safeCuts(history: LanguageModelV4Prompt): number[] {
 export function compactingModel(model: LanguageModelV4, options: ContextOptions): LanguageModelV4 {
   const summaryModel = options.summaryModel ?? model
   const window = Math.max(2048, options.contextWindow || 65536)
-  const inputLimit = Math.floor(window * 0.8) - Math.min(8192, Math.floor(window * 0.15))
+  const inputLimit = contextInputLimit(window, options.threshold)
   const file = options.threadId ? path.join(options.directory ?? path.join(env.dataDir || path.join(homedir(), '.electron-browser-builtin'), 'context-checkpoints'), `${digest([options.threadId, options.providerId, options.modelId])}.json`) : undefined
   let memory: Checkpoint | undefined
   const load = async () => {
@@ -104,20 +106,38 @@ export function compactingModel(model: LanguageModelV4, options: ContextOptions)
     return text.trim().slice(0, Math.min(14000, Math.floor(window * 0.6)))
   }
   const compact = async (call: LanguageModelV4CallOptions, force: boolean, previous?: Checkpoint): Promise<LanguageModelV4CallOptions> => {
-    if (contextDecision(estimateTokens([call.prompt, call.tools]), options.contextWindow, force, Boolean(previous)) === 'full-history') return call
+    // An estimate must not reject the first turn: there is no older history to
+    // summarize, and the provider's tokenizer may count the fixed overhead lower.
+    if (!force && split(call.prompt).history.length <= 1) return call
+    if (contextDecision(estimateTokens([call.prompt, call.tools]), options.contextWindow, force, Boolean(previous), options.threshold) === 'full-history') return call
     const applied = apply(call.prompt, previous)
     const target = force ? Math.min(inputLimit, Math.floor(estimateTokens([applied, call.tools]) * 0.55)) : inputLimit
     if (!force && estimateTokens([applied, call.tools]) <= target) return { ...call, prompt: applied }
     const { history } = split(call.prompt)
     const validPrevious = previous && apply(call.prompt, previous) !== call.prompt ? previous : undefined
     const candidates = safeCuts(history).filter((cut) => cut > (validPrevious?.count ?? 0))
+    if (options.strategy === 'drop' || options.strategy === 'reset') {
+      const latest = history.findLastIndex((message) => message.role === 'user')
+      const { system } = split(call.prompt)
+      const cuts = candidates.filter((cut) => cut <= latest)
+      const cut = options.strategy === 'reset'
+        ? cuts.includes(latest) ? latest : undefined
+        : cuts.find((index) => estimateTokens([[...system, ...history.slice(index)], call.tools]) <= target) ?? cuts.at(-1)
+      if (cut) {
+        const id = randomUUID()
+        compactionEvent(options.requestId, id, 'complete')
+        return { ...call, prompt: [...system, ...history.slice(cut)] }
+      }
+      if (!force) return call
+      throw new Error('Context window exceeded: no older complete turns can be removed safely.')
+    }
     let count = candidates.find((cut) => {
       // Leave room for a concise summary, system instructions, tool schemas and output.
       const tail = apply(call.prompt, { version: 1, count: cut, digest: digest(history.slice(0, cut)), summary: 's'.repeat(6000) })
       return estimateTokens([tail, call.tools]) <= target && (force || history.length - cut <= 8)
     })
     count ??= candidates.at(-1)
-    if (!count || (history.length <= 1 && history[0]?.role === 'user')) throw new Error('The latest message or system instructions exceed the model context window and cannot be compacted safely. Shorten the latest message or choose a model with a larger context window.')
+    if (!count || (history.length <= 1 && history[0]?.role === 'user')) throw new Error('The provider rejected the context size, but there is no older conversation to compact. System instructions, tool definitions and the latest message must fit together. Reduce enabled MCP tools or long custom instructions, or increase the server context window / choose a model with a larger context window.')
     const eventId = randomUUID()
     compactionEvent(options.requestId, eventId, 'running')
     updateRecovery(options.requestId, { phase: 'compacting', attempt: 0, maxRetries: 0 })

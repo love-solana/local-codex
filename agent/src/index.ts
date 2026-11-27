@@ -4,8 +4,8 @@ import { createModelCallToUIChunkTransform } from '@ai-sdk/workflow'
 import {
   convertToModelMessages,
   createAgentUIStream,
-  createUIMessageStreamResponse,
   generateText,
+  createUIMessageStreamResponse,
   readUIMessageStream,
   validateUIMessages,
   type UIMessage
@@ -19,6 +19,7 @@ import { backend, BackendError, getProject, getProvider, getSettings, listProvid
 import { createChatAgent, desktopTools } from './lib/chat-agent'
 import { buildInstructions } from './lib/instructions'
 import { mcpStatus } from './lib/mcp'
+import type { McpSelection } from './lib/mcp-selection'
 import { registerModelResolver } from './lib/model-resolver'
 import { createLanguageModel, listModels, modelCapabilities, resolveModel, type ModelInfo } from './lib/providers'
 import type { ToolContext } from './lib/tool-defs'
@@ -30,6 +31,8 @@ import { chatErrorText, classifyChatError, finishFailure } from '../../src/share
 import { recoveryState, updateRecovery } from './lib/model-recovery'
 import { cancelModelRequest, cancelModelRun, modelRequestSignal, registerModelRun } from './lib/request-cancellation'
 import { cancelOnDisconnect, guardWorkflowStream, heartbeatStream } from './lib/run-stream'
+import { dataMessages, storeDataFile } from './lib/data-files'
+import { isDataFile, validChatId } from '../../src/shared/data-files'
 
 registerModelResolver()
 
@@ -67,6 +70,16 @@ app.use('/api/*', async (c, next) => {
 
 // ---------- models ----------
 
+app.post('/api/threads/:id/files', async (c) => {
+  const id = c.req.param('id')
+  if (!validChatId(id) || !isDataFile(c.req.query('name') ?? '')) return c.json({ error: 'Invalid chat id or unsupported data file' }, 400)
+  // Verify the thread exists before creating its dedicated upload folder.
+  await backend(`/threads/${encodeURIComponent(id)}`)
+  if (!c.req.raw.body) return c.json({ error: 'Missing file bytes' }, 400)
+  const name = c.req.query('name') ?? ''
+  return c.json(await storeDataFile(id, name, c.req.raw.body, c.req.raw.signal), 201)
+})
+
 const modelCache = new Map<string, { at: number; models: ModelInfo[] }>()
 
 async function cachedModels(providerId: string, refresh = false): Promise<ModelInfo[]> {
@@ -96,17 +109,19 @@ app.post('/api/providers/test', async (c) => {
 
 /** Enabled providers with the models the user picked (or every model when none are picked). */
 app.get('/api/models', async (c) => {
+  const refresh = c.req.query('refresh') === '1'
   const providers = (await listProviders()).filter((p) => p.enabled)
   const groups = await Promise.all(
     providers.map(async (p) => {
       let models: ModelInfo[]
       let error: string | undefined
       try {
-        const live = await cachedModels(p.id)
+        const live = await cachedModels(p.id, refresh)
         models = p.models ? p.models.map((id) => live.find((m) => m.id === id) ?? { id, name: id }) : live
       } catch (err) {
         error = (err as Error).message
-        models = (p.models ?? []).map((id) => ({ id, name: id }))
+        const cached = modelCache.get(p.id)?.models ?? []
+        models = p.models ? p.models.map((id) => cached.find((model) => model.id === id) ?? { id, name: id }) : cached
       }
       models = models.map((m) => modelCapabilities(p, m))
       return { providerId: p.id, providerName: p.name, kind: p.kind, models, error }
@@ -137,6 +152,7 @@ app.get('/api/projects/:id/review', async (c) => {
 })
 
 interface ChatBody {
+  mcpSelection?: McpSelection
   id?: string
   messages: UIMessage[]
   threadId?: string
@@ -180,8 +196,11 @@ async function chatContext(body: ChatBody) {
 }
 
 app.post('/api/chat', async (c) => {
+  const startedAt = Date.now()
   const body = await c.req.json<ChatBody>()
-  const messages = await validateUIMessages({ messages: body.messages })
+  if (body.mcpSelection !== undefined && (!body.mcpSelection || !Array.isArray(body.mcpSelection.serverIds) || !body.mcpSelection.serverIds.every((id) => typeof id === 'string') || !['on-demand', 'preload'].includes(body.mcpSelection.loading))) return c.json({ error: 'Invalid MCP selection' }, 400)
+  const chatId = body.threadId ?? body.id
+  const messages = await validateUIMessages({ messages: chatId ? await dataMessages(body.messages, chatId) : body.messages })
   body.requestId ||= crypto.randomUUID()
   const signal = modelRequestSignal(body.requestId)
   const cancelled = () => {
@@ -198,7 +217,7 @@ app.post('/api/chat', async (c) => {
   const reasoningEffort = selectedEffort(config, body.reasoningEffort)
   if (body.reasoningEffort != null && !reasoningEffort) return c.json({ error: 'Unsupported reasoning effort for this model. Refresh models or choose provider default.' }, 400)
   const autoApprove = Boolean(body.autoApprove)
-  const metadata = { modelId: selection.modelId, providerName: selection.provider.name, mode: body.mode ?? 'chat' }
+  const metadata = { providerId: selection.provider.id, modelId: selection.modelId, providerName: selection.provider.name, mode: body.mode ?? 'chat' }
 
   if (body.mode === 'agent') {
     const modelMessages = await convertToModelMessages(messages, { tools: desktopTools('agent', ctx) })
@@ -211,6 +230,7 @@ app.post('/api/chat', async (c) => {
         contextWindow: info?.contextWindow,
         reasoningEffort,
         reasoningConfig: config,
+        mcpSelection: body.mcpSelection,
         instructions: instructions('agent', autoApprove),
         ctx,
         autoApprove
@@ -224,7 +244,11 @@ app.post('/api/chat', async (c) => {
     const dispose = () => { c.req.raw.signal.removeEventListener('abort', cancelled); signal.removeEventListener('abort', abortRun) }
     void run.returnValue.then(dispose, dispose)
     const response = createUIMessageStreamResponse({
-      stream: withCompactionEvents(guardWorkflowStream(run.readable.pipeThrough(createModelCallToUIChunkTransform()), run.returnValue, (state) => updateRecovery(ctx.requestId, state)), body.requestId),
+      stream: withCompactionEvents(guardWorkflowStream(run.readable.pipeThrough(createModelCallToUIChunkTransform()), run.returnValue, (state) => updateRecovery(ctx.requestId, state)).pipeThrough(new TransformStream({
+        transform(chunk, controller) {
+          controller.enqueue(chunk.type === 'finish' ? { ...chunk, messageMetadata: { ...metadata, workedMs: Date.now() - startedAt } } : chunk)
+        }
+      })), body.requestId),
       headers: { 'x-workflow-run-id': run.runId }
     })
     return new Response(
@@ -233,7 +257,7 @@ app.post('/api/chat', async (c) => {
     )
   }
 
-  const agent = await createChatAgent({ selection, ctx, instructions: instructions('chat', autoApprove), autoApprove, reasoningEffort, reasoningConfig: config, contextWindow: info?.contextWindow })
+  const agent = await createChatAgent({ selection, ctx, mcpSelection: body.mcpSelection, instructions: instructions('chat', autoApprove), autoApprove, reasoningEffort, reasoningConfig: config, contextWindow: info?.contextWindow })
   const stream = await createAgentUIStream({
     agent,
     uiMessages: messages,
@@ -242,7 +266,7 @@ app.post('/api/chat', async (c) => {
     onError: (error) => { updateRecovery(ctx.requestId, { phase: 'failed', attempt: 0, maxRetries: ctx.retryLimit ?? 5, failure: classifyChatError(error) }); return chatErrorText(error) },
     messageMetadata: ({ part }) => {
       if (part.type === 'start') return metadata
-      if (part.type === 'finish') return { ...metadata, usage: part.totalUsage }
+      if (part.type === 'finish') return { ...metadata, workedMs: Date.now() - startedAt, usage: part.totalUsage }
       return undefined
     }
   })
@@ -279,24 +303,30 @@ app.post('/api/runs/:runId/cancel', async (c) => {
 
 app.post('/api/threads/:id/title', async (c) => {
   const id = c.req.param('id')
-  const { messages = [], providerId, modelId } = await c.req.json<{ messages?: UIMessage[]; providerId?: string; modelId?: string }>()
-  const firstText = messages
-    .flatMap((m) => m.parts)
-    .map((p) => (p.type === 'text' ? p.text : ''))
+  const { messages = [], completed, providerId, modelId } = await c.req.json<{ messages?: UIMessage[]; completed?: boolean; providerId?: string; modelId?: string }>()
+  const firstText = messages.find((message) => message.role === 'user')?.parts
+    .flatMap((part) => part.type === 'text' ? [part.text] : [])
     .join(' ')
+    .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, 2000)
-  let title = firstText.slice(0, 48) || 'New chat'
-  try {
-    const selection = await resolveModel(providerId, modelId)
-    const { text } = await generateText({
-      model: createLanguageModel(selection.provider, selection.modelId),
-      prompt: `Write a short title (3-6 words, no quotes, no trailing punctuation) for a conversation that starts with:\n\n${firstText}`,
-      maxOutputTokens: 30
-    })
-    const cleaned = text.replace(/["'`*#]/g, '').split('\n')[0].trim()
-    if (cleaned) title = cleaned.slice(0, 80)
-  } catch {}
+  let title = firstText?.slice(0, 48).trimEnd() || 'New chat'
+  const reply = messages.find((message) => message.role === 'assistant')?.parts
+    .flatMap((part) => part.type === 'text' ? [part.text] : []).join(' ').trim().slice(0, 1500)
+  if (completed === true && firstText && reply) {
+    try {
+      const selection = await resolveModel(providerId, modelId)
+      const { text } = await generateText({
+        model: createLanguageModel(selection.provider, selection.modelId),
+        system: 'Write a short conversation title in 3–6 words. Return only the title.',
+        prompt: JSON.stringify({ question: firstText.slice(0, 2000), reply }),
+        maxOutputTokens: 64,
+        maxRetries: 0,
+        abortSignal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(15000)])
+      })
+      const cleaned = text.trim().split('\n')[0].replace(/^["'“]+|["'”]+$/g, '').trim()
+      if (cleaned) title = cleaned.slice(0, 80)
+    } catch { /* Keep a short title if the provider cannot generate one. */ }
+  }
   await backend(`/threads/${id}`, { method: 'PATCH', body: { title } }).catch(() => {})
   return c.json({ title })
 })

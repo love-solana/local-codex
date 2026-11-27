@@ -35,9 +35,15 @@ function openMainWindow(): void {
 }
 
 app.on('second-instance', () => {
-  if (!mainWindow) return
-  if (mainWindow.isMinimized()) mainWindow.restore()
-  mainWindow.focus()
+  void app.whenReady().then(() => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      openMainWindow()
+      return
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  })
 })
 
 app.whenReady().then(async () => {

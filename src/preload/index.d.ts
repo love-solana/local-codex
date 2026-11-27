@@ -39,6 +39,7 @@ export interface DesktopApi {
   }
   pickFolder(): Promise<string | null>
   openPath(target: string): Promise<string>
+  saveChatFile(chatId: string, name: string): Promise<string | null>
   onShortcut(callback: (shortcut: Shortcut) => void): () => void
 }
 

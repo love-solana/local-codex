@@ -181,7 +181,7 @@ export function McpSection() {
     <div className="flex flex-col gap-4">
       <SectionHeader
         title="MCP servers"
-        description="Model Context Protocol servers whose tools are added to every chat and agent run through the AI SDK MCP client."
+        description="Configure MCP servers here, then select which servers each chat can use from the composer’s + menu."
         action={
           <div className="flex gap-2">
             <Button variant="outline" size="sm" onClick={() => void check()} disabled={checking}>

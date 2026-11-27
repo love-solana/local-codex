@@ -1,5 +1,7 @@
 "use client";
 
+import { MessageGeneratedFiles } from '@/features/chat/generated-files';
+
 import {
   ComposerAddAttachment,
   ComposerAttachments,
@@ -110,7 +112,7 @@ const DefaultToolGroup: FC<PropsWithChildren<{ group: ThreadGroupPart }>> = ({
         label={summary.label}
         icon={summary.hasEdits ? FilePenLineIcon : summary.hasCommands ? TerminalIcon : GlobeIcon}
         toolName={currentTool?.toolName}
-        suffix={<>{(summary.added > 0 || summary.removed > 0) && <ChangeCounts added={summary.added} removed={summary.removed} />}{summary.failed > 0 && <span className="shrink-0 text-xs text-rose-400">{summary.failed} failed</span>}{summary.cancelled > 0 && <span className="shrink-0 text-xs text-muted-foreground">{summary.cancelled} cancelled</span>}</>}
+        suffix={<>{(summary.added > 0 || summary.removed > 0) && <ChangeCounts added={summary.added} removed={summary.removed} />}{summary.cancelled > 0 && <span className="shrink-0 text-xs text-muted-foreground">{summary.cancelled} cancelled</span>}</>}
       />
       <ToolGroupContent>{children}</ToolGroupContent>
     </ToolGroupRoot>
@@ -548,7 +550,6 @@ const ComposerAction: FC = () => {
     <div className="aui-composer-action-wrapper relative flex items-center justify-between gap-1.5">
       {ComposerExtra ? (
         <div className="aui-composer-action-start flex min-w-0 flex-1 items-center gap-1.5">
-          <ComposerAddAttachment />
           <ComposerExtra />
         </div>
       ) : (
@@ -606,6 +607,16 @@ const MessageError: FC = () => {
   );
 };
 
+function WorkedDuration() {
+  const ms = useAuiState((s) => s.message.metadata.custom?.workedMs)
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return null
+  const seconds = Math.floor(ms / 1000)
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor(seconds / 60) % 60
+  const duration = [hours ? `${hours}h` : "", minutes || hours ? `${minutes}m` : "", `${seconds % 60}s`].filter(Boolean).join(" ")
+  return <p className="mb-2 text-xs text-muted-foreground">Worked for {duration}</p>
+}
+
 const AssistantMessage: FC = () => {
   const {
     ToolFallback: ToolFallbackComponent = ToolFallback,
@@ -629,6 +640,7 @@ const AssistantMessage: FC = () => {
         data-slot="aui_assistant-message-content"
         className="text-foreground px-2 leading-relaxed wrap-break-word"
       >
+        <WorkedDuration />
         <MessagePrimitive.GroupedParts groupBy={groupBy}>
           {({ part, children }) => {
             switch (part.type) {
@@ -695,6 +707,7 @@ const AssistantMessage: FC = () => {
             }
           }}
         </MessagePrimitive.GroupedParts>
+        <MessageGeneratedFiles />
         <RecoveryNotice placement="message" />
         <MessageError />
       </div>

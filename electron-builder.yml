@@ -4,12 +4,16 @@ directories:
   output: dist
   buildResources: build
 files:
-  - out/**
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
   - package.json
 asar: true
 asarUnpack:
   - node_modules/node-pty/**
 extraResources:
+  - from: worker/runtime/ebb-worker
+    to: services/python-worker
   - from: backend/target/release/ebb-backend.exe
     to: services/backend/ebb-backend.exe
   - from: agent/.output

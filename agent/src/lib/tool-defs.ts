@@ -141,6 +141,12 @@ export const TOOL_DEFS = {
     risky: true,
     modes: ['chat', 'agent']
   },
+  read_files_by_python: {
+    description: 'Analyze uploaded CSV/TSV/Excel files locally using Python code in the app worker, with pandas as pd, numpy as np, openpyxl, Path, INPUT_DIR, INPUT_FILES (Paths), and OUTPUT_DIR already available. Works without a project. For million-row CSVs use pd.read_csv(..., chunksize=100000) and aggregate chunks. For large XLSX use openpyxl.load_workbook(..., read_only=True, data_only=True) and iter_rows(values_only=True); process all relevant sheets. Print only concise results or small tables, never the entire dataset. Write downloadable CSV/XLSX files to OUTPUT_DIR; generated files appear automatically in chat. Excel worksheets have a 1,048,576-row limit: use CSV or split sheets for larger exports. Use actual input filenames from INPUT_FILES, not guessed paths. The input is Python code, not shell commands.',
+    inputSchema: z.object({ code: z.string().min(1), timeoutSecs: z.number().int().min(1).max(1800).optional() }),
+    risky: true,
+    modes: ['chat', 'agent']
+  },
   schedule_task: {
     description:
       'Create a scheduled task. Use cron for recurring tasks or @ followed by an ISO date for one-time tasks. Specify the user timezone as an IANA name. Runs an agent call or durable workflow, e.g. "0 9 * * 1-5" for weekdays at 9:00.',

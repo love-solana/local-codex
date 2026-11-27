@@ -36,6 +36,7 @@ const presentations: Record<string, ToolPresentation> = {
   edit_file: { title: 'File editing', running: 'Editing file', complete: 'File edited', icon: FilePenLine },
   run_command: { title: 'Command', running: 'Running command', complete: 'Command finished', icon: Terminal },
   run_python: { title: 'Python script', running: 'Running Python script', complete: 'Python script finished', icon: Braces },
+  read_files_by_python: { title: 'Data analysis', running: 'Analyzing data files', complete: 'Data analysis finished', icon: Braces },
   schedule_task: { title: 'Task scheduling', running: 'Scheduling task', complete: 'Task scheduled', icon: Clock3 },
 }
 

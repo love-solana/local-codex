@@ -4,6 +4,7 @@ function read(key: string): string {
 
 export const env = {
   dataDir: read('EBB_DATA_DIR'),
+  filesDir: read('EBB_FILES_DIR'),
   uiToken: read('EBB_UI_TOKEN'),
   internalToken: read('EBB_INTERNAL_TOKEN'),
   backendUrl: read('EBB_BACKEND_URL').replace(/\/$/, ''),

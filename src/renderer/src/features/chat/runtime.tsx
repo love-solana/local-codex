@@ -1,3 +1,4 @@
+import { EMPTY_MCP_SELECTION, useMcpSelection } from './mcp-store'
 import { currentReasoningEffort } from './chat-store'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import {
@@ -16,6 +17,7 @@ import { agentApi, backendApi } from '@/lib/services'
 import type { ThreadRecord } from '@/lib/types'
 import { useChatData, useChatPrefs } from './chat-store'
 import { recoveryFetch } from './recovery'
+import { dataAttachmentAdapter } from './data-attachments'
 
 interface StoredMessage {
   id: string
@@ -68,7 +70,8 @@ function useThreadAdapters() {
     }),
     [aui]
   )
-  return useMemo(() => ({ history }), [history])
+  const attachments = useMemo(() => dataAttachmentAdapter(() => aui.threadListItem().initialize()), [aui])
+  return useMemo(() => ({ history, attachments }), [history, attachments])
 }
 
 function toMeta(t: ThreadRecord) {
@@ -100,6 +103,7 @@ const threadListAdapter: RemoteThreadListAdapter = {
     const projectId = custom && Object.hasOwn(custom, 'projectId') ? custom.projectId : prefs.projectId
     const mode = custom?.mode ?? prefs.mode
     const thread = await backendApi<ThreadRecord>('/threads', { method: 'POST', body: { project_id: projectId, mode } })
+    useMcpSelection.getState().initialize(_threadId, thread.id)
     useChatData.getState().touchThread(thread.id, new Date(thread.updated_at).getTime())
     return { remoteId: thread.id }
   },
@@ -125,11 +129,18 @@ const threadListAdapter: RemoteThreadListAdapter = {
     return toMeta(await backendApi<ThreadRecord>(`/threads/${remoteId}`))
   },
   async generateTitle(remoteId, messages) {
-    const model = useChatPrefs.getState().model
+    const completed = messages.find((message) => message.role === 'assistant' &&
+      message.status?.type === 'complete' && typeof message.metadata.custom?.workedMs === 'number' &&
+      message.content.some((part) => part.type === 'text' && part.text.trim()))
+    const modelId = completed?.metadata.custom?.modelId
+    const providerId = completed?.metadata.custom?.providerId
     return createAssistantStream(async (controller) => {
+      // The SDK requests titles on send and after cancellation too.
+      const firstUser = messages.find((message) => message.role === 'user')
+      if (!completed || !firstUser) return
       const { title } = await agentApi<{ title: string }>(`/api/threads/${remoteId}/title`, {
         method: 'POST',
-        body: { messages: plainMessages(messages), providerId: model?.providerId, modelId: model?.modelId }
+        body: { messages: plainMessages([firstUser, completed]), completed: true, providerId, modelId }
       })
       controller.appendText(title)
     })
@@ -146,6 +157,7 @@ function ThreadContextSync() {
   const restored = useRef<string | null>(null)
   useEffect(() => {
     if (!item) return
+    useMcpSelection.setState({ activeChat: item.remoteId ?? item.id })
     if (!item.remoteId) {
       restored.current = null
       if (item.custom?.projectId !== projectId || item.custom?.mode !== mode) {
@@ -178,6 +190,7 @@ export function ChatRuntimeProvider({ agentUrl, token, children }: { agentUrl: s
             modelId: prefs.model?.modelId,
             reasoningEffort: currentReasoningEffort(),
             projectId: prefs.projectId,
+            mcpSelection: useMcpSelection.getState().chats[useMcpSelection.getState().activeChat] ?? EMPTY_MCP_SELECTION,
             autoApprove: prefs.autoApprove
           }
         }

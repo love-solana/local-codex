@@ -1,9 +1,11 @@
+import { providerContextPolicy } from './context-policy'
 import { compactingModel } from './context-compaction'
 import { reasoningOptions, withReasoning } from './reasoning'
 import type { ReasoningConfig } from '../../../src/shared/reasoning'
 import { scheduleReceipt } from '../../../src/shared/schedule-output'
 import { isStepCount, tool, ToolLoopAgent, type ToolSet } from 'ai'
-import { mcpToolSet } from './mcp'
+import { mcpToolSet, selectedMcpServers, listMcpToolDefs, callMcpTool } from './mcp'
+import { onDemandMcpTools, type McpSelection } from './mcp-selection'
 import { createLanguageModel, type ModelSelection } from './providers'
 import { TOOL_DEFS, toolNamesFor, type ToolContext, type ToolDef } from './tool-defs'
 import { runTool, type ImageResult } from './tool-impl'
@@ -48,6 +50,7 @@ export function approvalPolicy(tools: ToolSet, autoApprove: boolean): Record<str
 }
 
 export async function createChatAgent(options: {
+  mcpSelection?: McpSelection
   contextWindow?: number
   reasoningEffort?: string
   reasoningConfig?: ReasoningConfig
@@ -58,12 +61,19 @@ export async function createChatAgent(options: {
 }) {
   const { selection, ctx, autoApprove } = options
   const tools = desktopTools('chat', ctx)
-  const mcp = await mcpToolSet()
-  Object.assign(tools, mcp.tools)
+  const selectionPrefs = options.mcpSelection
+  if (selectionPrefs?.loading === 'on-demand') {
+    const servers = await selectedMcpServers(selectionPrefs.serverIds)
+    Object.assign(tools, onDemandMcpTools(servers.map(({ id, name }) => ({ id, name })),
+      (id) => listMcpToolDefs([id]), callMcpTool))
+  } else {
+    const mcp = await mcpToolSet(selectionPrefs?.serverIds)
+    Object.assign(tools, mcp.tools)
+  }
 
   const base = createLanguageModel(selection.provider, selection.modelId)
   const model = compactingModel(withReasoning(base, reasoningOptions(selection.provider.kind, selection.modelId, options.reasoningConfig, options.reasoningEffort)), {
-    threadId: ctx.threadId, providerId: selection.provider.id, modelId: selection.modelId, requestId: ctx.requestId, contextWindow: options.contextWindow,
+    ...providerContextPolicy(selection.provider.options, selection.modelId), threadId: ctx.threadId, providerId: selection.provider.id, modelId: selection.modelId, requestId: ctx.requestId, contextWindow: options.contextWindow,
     summaryModel: withReasoning(base, reasoningOptions(selection.provider.kind, selection.modelId, options.reasoningConfig, 'low'))
   })
   return new ToolLoopAgent({

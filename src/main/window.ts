@@ -12,7 +12,8 @@ export function createMainWindow(): BrowserWindow {
     height: 900,
     minWidth: 900,
     minHeight: 560,
-    show: false,
+    // Keep startup visible even if Chromium never emits ready-to-show.
+    show: true,
     backgroundColor: BACKGROUND,
     title: 'Electron Browser Builtin',
     titleBarStyle: 'hidden',
@@ -28,7 +29,6 @@ export function createMainWindow(): BrowserWindow {
   })
 
   win.removeMenu()
-  win.once('ready-to-show', () => win.show())
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/i.test(url)) shell.openExternal(url)
@@ -37,8 +37,8 @@ export function createMainWindow(): BrowserWindow {
   win.webContents.on('will-navigate', (event) => event.preventDefault())
 
   const devUrl = process.env['ELECTRON_RENDERER_URL']
-  if (devUrl) win.loadURL(devUrl)
-  else win.loadFile(join(__dirname, '../renderer/index.html'))
+  const loaded = devUrl ? win.loadURL(devUrl) : win.loadFile(join(__dirname, '../renderer/index.html'))
+  void loaded.catch((error) => console.error('[window] Failed to load the application:', error))
 
   return win
 }

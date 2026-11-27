@@ -92,6 +92,7 @@ try {
       await page.getByText('Continued after compaction.', { exact: true }).waitFor({ timeout: 20000 })
       await page.getByText('Context automatically compacted', { exact: true }).first().waitFor()
       await page.getByRole('button', { name: 'Send message', exact: true }).waitFor()
+      await page.getByText(/^Worked for /).waitFor()
       assert.equal(await page.getByRole('alert').count(), 0)
       assert.ok(summaryCalls > beforeSummary)
       assert.equal(rejected - beforeRejected, scenario === 'PROACTIVE' ? 0 : 1)

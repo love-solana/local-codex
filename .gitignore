@@ -4,7 +4,12 @@ dist/
 *.log
 backend/target/
 worker/.venv/
+worker/.venv-build/
 worker/__pycache__/
 agent/.output/
 agent/.nitro/
 .workflow-data/
+data/
+worker/runtime/
+worker/build/
+worker/*.spec

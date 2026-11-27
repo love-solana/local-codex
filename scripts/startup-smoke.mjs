@@ -18,6 +18,10 @@ try {
   first = await _electron.launch({ executablePath, args, env })
   const page = await first.firstWindow()
   await page.waitForLoadState('domcontentloaded')
+  assert.equal(await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), true)
+  // A new launch must recover a hidden existing window instead of silently exiting.
+  await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].hide())
+  assert.equal(await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), false)
   second = spawn(executablePath, args, { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
   let output = ''
   second.stdout.on('data', (data) => { output += data })
@@ -30,8 +34,9 @@ try {
   assert.equal(exitCode, 0, output)
   assert.doesNotMatch(output, /Unable to move the cache|Unable to create cache|Gpu Cache Creation failed/)
   assert.equal(await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1)
+  assert.equal(await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible()), true)
   assert.equal(await first.evaluate(({ app }) => app.getPath('userData')), profile)
-  console.log('PASS: production app opens; second instance exits cleanly without cache errors or an extra window. Tested with an isolated profile.')
+  console.log('PASS: production app opens visibly; second launch restores the hidden window and exits cleanly without cache errors or an extra window. Tested with an isolated profile.')
 } finally {
   if (second && second.exitCode === null) second.kill()
   await first?.close()
