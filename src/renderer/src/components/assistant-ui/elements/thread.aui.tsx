@@ -1,6 +1,8 @@
 "use client";
 
 import { MessageGeneratedFiles } from '@/features/chat/generated-files';
+import { useMessageContextMenu } from '@/features/chat/message-context-menu';
+import { showContextMenu } from '@/lib/context-menu';
 
 import {
   ComposerAddAttachment,
@@ -111,7 +113,7 @@ const DefaultToolGroup: FC<PropsWithChildren<{ group: ThreadGroupPart }>> = ({
         active={running}
         label={summary.label}
         icon={summary.hasEdits ? FilePenLineIcon : summary.hasCommands ? TerminalIcon : GlobeIcon}
-        toolName={currentTool?.toolName}
+        toolName={summary.hasMcp ? 'call_mcp_tool' : currentTool?.toolName}
         suffix={<>{(summary.added > 0 || summary.removed > 0) && <ChangeCounts added={summary.added} removed={summary.removed} />}{summary.cancelled > 0 && <span className="shrink-0 text-xs text-muted-foreground">{summary.cancelled} cancelled</span>}</>}
       />
       <ToolGroupContent>{children}</ToolGroupContent>
@@ -252,6 +254,10 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
 
   return (
     <ThreadPrimitive.Root
+      onContextMenu={(event) => {
+        const root = event.currentTarget;
+        showContextMenu(event, [{ id: 'scroll-latest', label: 'Scroll to latest message', run: () => { const viewport = root.querySelector<HTMLElement>('[data-slot="aui_thread-viewport"]'); viewport?.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' }); } }]);
+      }}
       className="aui-root aui-thread-root bg-panel @container flex h-full flex-col text-[13px]"
       style={{
         ["--thread-max-width" as string]: "44rem",
@@ -618,6 +624,7 @@ function WorkedDuration() {
 }
 
 const AssistantMessage: FC = () => {
+  const onContextMenu = useMessageContextMenu('assistant');
   const {
     ToolFallback: ToolFallbackComponent = ToolFallback,
     ToolGroup,
@@ -633,6 +640,7 @@ const AssistantMessage: FC = () => {
   return (
     <MessagePrimitive.Root
       data-slot="aui_assistant-message-root"
+      onContextMenu={onContextMenu}
       data-role="assistant"
       className="fade-in slide-in-from-bottom-1 animate-in relative -mb-7.5 pb-7.5 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto]"
     >
@@ -784,9 +792,11 @@ const UserImagePart: ImageMessagePartComponent = (part) => (
 );
 
 const UserMessage: FC = () => {
+  const onContextMenu = useMessageContextMenu('user');
   return (
     <MessagePrimitive.Root
       data-slot="aui_user-message-root"
+      onContextMenu={onContextMenu}
       className="fade-in slide-in-from-bottom-1 animate-in grid auto-rows-auto grid-cols-[minmax(72px,1fr)_auto] content-start gap-y-2 px-2 duration-150 [contain-intrinsic-size:auto_200px] [content-visibility:auto] [&:where(>*)]:col-start-2"
       data-role="user"
     >

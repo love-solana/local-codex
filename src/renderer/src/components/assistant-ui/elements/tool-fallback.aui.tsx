@@ -42,6 +42,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { getToolPresentation } from "./tool-presentation";
+import { GenericToolDetails } from '@/features/chat/generic-tool-details';
 import { activityLabel, FileChangeActivity, RecordedToolChanges, isFileChange, objectValue, toolDetailsComponent, toolResultFailed, type ToolArgs } from "@/features/chat/tool-details";
 
 const ANIMATION_DURATION = 200;
@@ -166,7 +167,7 @@ function ToolFallbackTrigger({
   const isCancelled =
     status?.type === "incomplete" && status.reason === "cancelled";
 
-  const presentation = getToolPresentation(toolName);
+  const presentation = getToolPresentation(toolName, args);
   const Icon = statusIconMap[statusType] ?? presentation.icon;
   const baseLabel =
     responseDeliveryStatus === "queued"
@@ -248,7 +249,7 @@ function ToolFallbackContent({
     >
       <div
         className={cn(
-          "flex flex-col gap-2 ps-6 pt-1 pb-2 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
+          "flex flex-col gap-2 pt-1 pb-2 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:animate-none",
           "group-data-open/collapsible-content:animate-in group-data-open/collapsible-content:fade-in-0 group-data-open/collapsible-content:blur-in-[2px] group-data-open/collapsible-content:slide-in-from-top-1",
           "group-data-closed/collapsible-content:animate-out group-data-closed/collapsible-content:fade-out-0 group-data-closed/collapsible-content:blur-out-[2px] group-data-closed/collapsible-content:slide-out-to-top-1",
           "group-data-closed/collapsible-content:animation-duration-(--animation-duration) group-data-open/collapsible-content:animation-duration-(--animation-duration)",
@@ -1216,7 +1217,6 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   toolCallId,
   toolName,
   args,
-  argsText,
   result,
   isError,
   status,
@@ -1227,8 +1227,6 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   approval,
   respondToApproval,
 }) => {
-  const isCancelled =
-    status?.type === "incomplete" && status.reason === "cancelled";
   const isRequiresAction = status?.type === "requires-action";
   const DetailComponent = toolDetailsComponent(toolName);
   const toolArgs = objectValue(args);
@@ -1285,10 +1283,7 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
       <RecordedToolChanges result={result} toolCallId={toolCallId} direct={Boolean(change)} />
       <ToolFallbackContent>
         <ToolFallbackError status={status} />
-        {DetailComponent ? <DetailComponent args={toolArgs} result={result} running={status?.type === 'running'} /> : <ToolFallbackArgs
-          argsText={argsText}
-          className={cn(isCancelled && "opacity-60")}
-        />}
+        {DetailComponent ? <DetailComponent args={toolArgs} result={result} running={status?.type === 'running'} /> : <GenericToolDetails result={result} running={status?.type === 'running'} />}
         {shouldRenderApproval && (
           <ToolFallbackApproval
             addResult={addResult}
@@ -1319,7 +1314,6 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
             }}
           />
         )}
-        {!DetailComponent && <ToolFallbackResult result={result} />}
       </ToolFallbackContent>
     </ToolFallbackRoot>
   );

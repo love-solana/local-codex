@@ -1,4 +1,5 @@
 import { resultFileChanges } from '@shared/tool-results'
+import { isMcpTool } from '../../components/assistant-ui/elements/tool-presentation'
 
 interface ActivityPart {
   type: string
@@ -18,6 +19,7 @@ export function summarizeToolActivities(parts: readonly ActivityPart[], running:
   let scripts = 0
   let schedules = 0
   let other = 0
+  let mcp = 0
   let failed = 0
   let cancelled = 0
   let added = 0
@@ -46,6 +48,7 @@ export function summarizeToolActivities(parts: readonly ActivityPart[], running:
     else if (name.startsWith('browser_') || name === 'web_fetch') browser++
     else if (name === 'run_python' || name === 'read_files_by_python') scripts++
     else if (name === 'schedule_task') schedules++
+    else if (isMcpTool(name)) mcp++
     else other++
   }
   const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
@@ -57,6 +60,7 @@ export function summarizeToolActivities(parts: readonly ActivityPart[], running:
   if (scripts) labels.push(`${running ? 'Running' : 'Ran'} ${count(scripts, 'Python script')}`)
   if (browser) labels.push(count(browser, 'browser action'))
   if (schedules) labels.push(`${running ? 'Scheduling' : 'Scheduled'} ${count(schedules, 'task')}`)
+  if (mcp) labels.push(`${running ? 'Using' : 'Used'} MCP integration · ${count(mcp, 'step')}`)
   if (other) labels.push(count(other, 'action'))
-  return { label: labels.map((label, i) => i ? label.charAt(0).toLowerCase() + label.slice(1) : label).join(', ') || 'Assistant activity', added, removed, failed, cancelled, hasEdits: edits.size > 0, hasCommands: commands > 0 }
+  return { label: labels.map((label, i) => i ? label.charAt(0).toLowerCase() + label.slice(1) : label).join(', ') || 'Assistant activity', added, removed, failed, cancelled, hasEdits: edits.size > 0, hasCommands: commands > 0, hasMcp: mcp > 0 }
 }

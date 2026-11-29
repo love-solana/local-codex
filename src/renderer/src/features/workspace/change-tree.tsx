@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { ChevronDown, ChevronRight, Folder, SquareDot, SquareMinus, SquarePlus } from 'lucide-react'
 import type { FileChangeResult } from '@shared/tool-results'
 import { cn } from '@/lib/utils'
+import { showContextMenu } from '@/lib/context-menu'
+import { changeMenuActions } from './file-context-menu'
 
 interface Node { folders: Map<string, Node>; files: FileChangeResult[] }
 export function ChangeTree({ entries, selected, onSelect }: { entries: FileChangeResult[]; selected: string | null; onSelect(change: FileChangeResult): void }) {
@@ -26,7 +28,7 @@ export function ChangeTree({ entries, selected, onSelect }: { entries: FileChang
       const status = entry.operation === 'created' ? 'Added' : entry.operation === 'deleted' ? 'Deleted' : 'Modified'
       const Icon = entry.operation === 'created' ? SquarePlus : entry.operation === 'deleted' ? SquareMinus : SquareDot
       const color = entry.operation === 'created' ? 'text-green-500' : entry.operation === 'deleted' ? 'text-red-400' : 'text-blue-400'
-      return <button key={entry.id ?? entry.path} title={entry.path} onClick={() => onSelect(entry)} className={cn('flex w-full items-center gap-1.5 rounded py-1.5 pr-2 text-start text-xs hover:bg-accent/50', selected === entry.id && 'bg-accent')} style={{ paddingLeft: 8 + depth * 12 }}><FileTypeIcon name={entry.path} /><span className={cn('min-w-0 flex-1 truncate', color)}>{entry.path.split(/[\\/]/).at(-1)}</span><span className="inline-flex shrink-0 gap-1 font-mono text-[10px]"><span className="text-[#1a7f37] dark:text-[#3fb950]">+{entry.added}</span><span className="text-[#cf222e] dark:text-[#f85149]">−{entry.removed}</span></span><Icon aria-label={status} className={cn('size-3.5 shrink-0', color)} /></button>
+      return <button onContextMenu={(event) => showContextMenu(event, [{ id: "view-diff", label: "View diff", run: () => onSelect(entry) }, ...changeMenuActions(entry)])} key={entry.id ?? entry.path} title={entry.path} onClick={() => onSelect(entry)} className={cn('flex w-full items-center gap-1.5 rounded py-1.5 pr-2 text-start text-xs hover:bg-accent/50', selected === entry.id && 'bg-accent')} style={{ paddingLeft: 8 + depth * 12 }}><FileTypeIcon name={entry.path} /><span className={cn('min-w-0 flex-1 truncate', color)}>{entry.path.split(/[\\/]/).at(-1)}</span><span className="inline-flex shrink-0 gap-1 font-mono text-[10px]"><span className="text-[#1a7f37] dark:text-[#3fb950]">+{entry.added}</span><span className="text-[#cf222e] dark:text-[#f85149]">−{entry.removed}</span></span><Icon aria-label={status} className={cn('size-3.5 shrink-0', color)} /></button>
     })}
   </>
   return <div>{render(root, '', 0)}</div>

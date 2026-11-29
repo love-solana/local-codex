@@ -3,6 +3,7 @@ import { BrowserWindow, WebContentsView, session, type Session, type WebContents
 import { IPC, type BrowserAgentActivity, type BrowserState, type BrowserTabState, type Fingerprint, type Viewport } from '@shared/ipc'
 import { toNavigableUrl } from './url'
 import { attachShortcuts } from '../shortcuts'
+import { attachBrowserContextMenu } from '../context-menu'
 
 const PARTITION = 'persist:browser'
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen', 'pointerLock'])
@@ -221,6 +222,7 @@ export class BrowserManager {
 
   private wire(tab: Tab): void {
     const wc = tab.view.webContents
+    attachBrowserContextMenu(wc, this.win, (url) => { this.create(url, tab.state.projectId ?? null) })
     const { state } = tab
     const refresh = (): void => {
       state.url = state.certificateError?.url || state.loadFailure?.url || wc.getURL() || state.url

@@ -3,6 +3,7 @@ import { IPC, type ServiceName, type Viewport } from '@shared/ipc'
 import type { BrowserManager } from './browser/browser-manager'
 import type { ServiceSupervisor } from './services'
 import { TerminalManager } from './terminals'
+import { showAppContextMenu } from './context-menu'
 import { copyFile, realpath, readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { generatedFilePath } from './chat-files'
@@ -38,6 +39,8 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
     if (isString(id)) return fn(id)
     return undefined
   }
+
+  handle(IPC.app.contextMenu, (request) => showAppContextMenu(win, request))
 
   handle(IPC.browser.create, (input, projectId) => browser.create(isString(input) ? input : undefined, isString(projectId) ? projectId : projectId === null ? null : undefined))
   handle(IPC.browser.close, withId((id) => browser.close(id)))
@@ -82,6 +85,7 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
     const entries = await readdir(target, { withFileTypes: true })
     return entries.filter((entry) => entry.name !== '.git').map((entry) => ({ name: entry.name, path: path.posix.join(relative as string, entry.name), directory: entry.isDirectory() })).sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name))
   })
+  handle(IPC.files.reveal, async (root, relative) => { shell.showItemInFolder(await projectTarget(root, relative)) })
   handle(IPC.files.read, async (root, relative) => {
     const target = await projectTarget(root, relative)
     if ((await stat(target)).size > 10*1024 * 1024) throw new Error('Preview is limited to files up to 10 MB.')
@@ -112,7 +116,7 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
 }
 
 export function unregisterIpc(): void {
-  for (const group of [IPC.browser, IPC.services, IPC.terminal, IPC.files, { a: IPC.app.pickFolder, b: IPC.app.openPath, c: IPC.app.saveChatFile }]) {
+  for (const group of [IPC.browser, IPC.services, IPC.terminal, IPC.files, { a: IPC.app.pickFolder, b: IPC.app.openPath, c: IPC.app.saveChatFile, d: IPC.app.contextMenu }]) {
     for (const channel of Object.values(group)) ipcMain.removeHandler(channel)
   }
 }

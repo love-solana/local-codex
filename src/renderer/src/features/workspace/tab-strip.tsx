@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { useWorkspace, type WorkspaceTab } from './store'
+import { showContextMenu, copyText, type MenuAction } from '@/lib/context-menu'
 
 const TOOL_META = {
   launcher: { title: 'New tab', icon: Plus },
@@ -59,6 +60,24 @@ export function TabStrip() {
             <div
               key={tab.id}
               role="tab"
+              onContextMenu={(event) => {
+                const state = useWorkspace.getState()
+                const browser = state.browser.tabs.find((item) => item.id === tab.id)
+                const index = tabs.findIndex((item) => item.id === tab.id)
+                const actions: MenuAction[] = [
+                  { id: 'new-tab', label: 'New tab', run: () => newTab() },
+                  { id: 'close-tab', label: 'Close tab', run: () => closeTab(tab.id) },
+                  { id: 'close-other-tabs', label: 'Close other tabs', enabled: tabs.length > 1, run: () => { for (const other of tabs) if (other.id !== tab.id) closeTab(other.id) } },
+                  { id: 'close-right-tabs', label: 'Close tabs to the right', enabled: index < tabs.length - 1, run: () => { for (const other of tabs.slice(index + 1)) closeTab(other.id) } },
+                ]
+                if (browser) actions.push(
+                  { id: 'reload-tab', label: 'Reload tab', separator: true, run: () => window.desktop.browser.reload(tab.id) },
+                  { id: 'duplicate-tab', label: 'Duplicate tab', run: () => state.openBrowser(browser.url || undefined) },
+                  { id: 'copy-tab-url', label: 'Copy page address', enabled: Boolean(browser.url), run: () => copyText(browser.url) },
+                )
+                if (tab.projectPath) actions.push({ id: 'copy-project-path', label: 'Copy project path', separator: true, run: () => copyText(tab.projectPath!) })
+                showContextMenu(event, actions)
+              }}
               aria-selected={active}
               onMouseDown={(e) => {
                 if (e.button === 1) {

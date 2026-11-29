@@ -17,6 +17,8 @@ function subscribe<T>(channel: string, callback: (payload: T) => void): () => vo
 }
 
 const api = {
+  onQuoteSelection: (callback: (text: string) => void) => subscribe(IPC.app.quoteSelection, callback),
+  contextMenu: (request: import('@shared/ipc').ContextMenuRequest): Promise<string | null> => ipcRenderer.invoke(IPC.app.contextMenu, request),
   terminal: {
     create: (cwd?: string, shell?: TerminalShell): Promise<TerminalSession> => ipcRenderer.invoke(IPC.terminal.create, cwd, shell),
     write: (id: string, data: string): Promise<void> => ipcRenderer.invoke(IPC.terminal.write, id, data),
@@ -25,6 +27,7 @@ const api = {
     onEvent: (callback: (event: TerminalEvent) => void) => subscribe(IPC.terminal.event, callback)
   },
   files: {
+    reveal: (root: string, relative: string): Promise<void> => ipcRenderer.invoke(IPC.files.reveal, root, relative),
     list: (root: string, relative: string): Promise<ProjectFile[]> => ipcRenderer.invoke(IPC.files.list, root, relative),
     read: (root: string, relative: string): Promise<string> => ipcRenderer.invoke(IPC.files.read, root, relative)
   },

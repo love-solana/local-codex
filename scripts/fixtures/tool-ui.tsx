@@ -22,6 +22,14 @@ const messages = [{
   ],
 }]
 
+const mcpMessages = [{ id: 'mcp-preview', role: 'assistant' as const, status: { type: 'complete' as const, reason: 'stop' as const }, content: [
+  call('mcp-connect', 'call_mcp_tool', { serverId: 'test-server', arguments: {}, name: 'catia_connect' }, 'Launched new CATIA V5 instance (CATIA V5)'),
+  call('mcp-structured', 'design_server__createSketch', { plane: 'XY', radius: 100 }, { content: [{ type: 'text', text: '{"created":true,"radius":100}' }], structuredContent: { created: true, radius: 100 } }),
+  call('mcp-discover', 'discover_mcp_tools', { serverId: 'test-server' }, [{ name: 'sample_tool', description: 'A test tool' }]),
+  call('mcp-failed', 'call_mcp_tool', { serverId: 'other-server', name: 'export_document', arguments: { format: 'STEP' } }, { error: 'Document is unavailable' }),
+  call('unknown', 'validate_mesh_geometry', { tolerance: 0.01 }, { valid: true }),
+] }]
+
 function Preview() {
   const state = new URLSearchParams(window.location.search).get('state')
   const initialMessages = state === 'long-list' ? [{ id: 'long-list', role: 'assistant' as const, status: { type: 'complete' as const, reason: 'stop' as const }, content: Array.from({ length: 23 }, (_, index) => call(`long-${index}`, index % 2 ? 'browser_snapshot' : 'browser_click', { ref: `e${index + 1}` }, { clicked: `e${index + 1}` })) }] : state === 'streaming' ? [] : state === 'approval' ? [{ id: 'approval', role: 'assistant' as const, status: { type: 'requires-action' as const, reason: 'tool-calls' as const }, content: [call('approve-shell', 'run_command', { command: 'cargo run', shell: 'powershell' }, undefined, { approval: { id: 'approval-one' } })] }] : messages
@@ -38,7 +46,7 @@ function Preview() {
     yield { content: completed }; await wait()
     yield { content: [...completed, { type: 'text', text: 'Streaming response begins.' }] }; await wait()
     yield { content: [...completed, { type: 'text', text: 'Streaming response begins. Finished.' }] }
-  } }, { initialMessages })
+  } }, { initialMessages: state === 'mcp' ? mcpMessages : initialMessages })
   Object.assign(window, { startToolPreview: () => runtime.thread.append({ role: 'user', content: [{ type: 'text', text: 'Browse and click' }] }) })
   return <TooltipProvider><AssistantRuntimeProvider runtime={runtime}><div className="flex h-screen flex-col bg-background text-foreground"><header className="border-b px-4 py-2 text-xs text-muted-foreground">Tool activity preview · fixture data</header><div className="grid min-h-0 flex-1 grid-cols-2"><div className="min-h-0 border-e"><Thread /></div><WorkspacePanel /></div></div></AssistantRuntimeProvider></TooltipProvider>
 }

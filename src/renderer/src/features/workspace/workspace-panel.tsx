@@ -6,6 +6,7 @@ import { TerminalPanel } from './terminal-panel'
 import { FilesPanel } from './files-panel'
 import { ChangesPanel } from './changes-panel'
 import { WorkspaceProject } from './project-context'
+import { showContextMenu } from '@/lib/context-menu'
 
 export function WorkspacePanel() {
   const state = useWorkspace()
@@ -17,7 +18,15 @@ export function WorkspacePanel() {
   ]
 
   return (
-    <section className="flex h-full min-w-0 flex-col bg-panel" data-project-id={state.projectId ?? ''}>
+    <section className="flex h-full min-w-0 flex-col bg-panel" data-project-id={state.projectId ?? ''} onContextMenu={(event) => showContextMenu(event, [
+      { id: 'new-tab', label: 'New tab', run: () => state.newTab() },
+      { id: 'open-browser', label: 'Open browser', run: () => state.openBrowser() },
+      { id: 'open-files', label: 'Open files', run: () => state.openTool('files') },
+      { id: 'open-terminal', label: 'Open terminal', run: () => state.openTool('terminal') },
+      { id: 'open-changes', label: 'Open changes', run: () => state.openTool('changes') },
+      { id: 'full-view', label: state.fullView ? 'Exit full view' : 'Enter full view', separator: true, run: () => state.toggleFullView() },
+      { id: 'hide-workspace', label: 'Hide workspace', run: () => state.toggleVisible(false) },
+    ])}>
       <TabStrip />
       {sessions.filter((session) => !session.activeId).map((session) => <WorkspaceProject.Provider key={`empty:${session.projectId}`} value={session.projectId}>
         <div className={session.projectId === state.projectId ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}><WorkspaceLauncher /></div>

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { showContextMenu, copyText } from '@/lib/context-menu'
 import { useAui, useAuiState } from '@assistant-ui/react'
 import type { AssistantState } from '@assistant-ui/react'
 import {
@@ -75,6 +76,13 @@ function ThreadRow({ item, showProject }: { item: Item; showProject: boolean }) 
   return (
     <div
       data-thread-id={item.remoteId ?? item.id}
+      onContextMenu={(event) => showContextMenu(event, renaming ? [] : [
+        { id: 'open-chat', label: 'Open chat', run: open },
+        { id: 'copy-chat-title', label: 'Copy chat title', run: () => copyText(item.title || 'New chat') },
+        { id: 'rename-chat', label: 'Rename chat', separator: true, run: () => { setDraft(item.title ?? ''); setRenaming(true) } },
+        { id: 'archive-chat', label: 'Archive chat', run: () => aui.threads().item({ id: item.id }).archive() },
+        { id: 'delete-chat', label: 'Delete chat', separator: true, run: () => aui.threads().item({ id: item.id }).delete() },
+      ])}
       className={cn(
         'group flex h-7 items-center gap-1.5 rounded-md pr-1 pl-2 text-[13px] transition-colors',
         active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground'
@@ -144,6 +152,14 @@ function ProjectRow({ project, threads }: { project: Project; threads: Item[] })
   return (
     <div>
       <div
+        onContextMenu={(event) => showContextMenu(event, [
+          { id: 'new-project-chat', label: 'New chat in project', run: () => start(id) },
+          { id: 'project-instructions', label: 'Project instructions…', run: () => setSettingsOpen(true) },
+          { id: 'copy-project-path', label: 'Copy project path', separator: true, run: () => copyText(path) },
+          { id: 'open-project-folder', label: 'Open project folder', run: async () => { const error = await window.desktop.openPath(path); if (error) throw new Error(error) } },
+          { id: 'toggle-project-chats', label: expanded ? 'Collapse project chats' : 'Expand project chats', run: () => setExpanded(!expanded) },
+          { id: 'remove-project', label: 'Remove project from list', separator: true, run: () => removeProject(id) },
+        ])}
         className={cn(
           'group flex h-7 items-center gap-1 rounded-md pr-1 pl-1 text-[13px] transition-colors hover:bg-accent/50',
           projectId === id ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'

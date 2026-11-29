@@ -2,7 +2,7 @@ export const IPC = {
   terminal: {
     create: 'terminal:create', write: 'terminal:write', resize: 'terminal:resize', close: 'terminal:close', event: 'terminal:event'
   },
-  files: { list: 'files:list', read: 'files:read' },
+  files: { list: 'files:list', read: 'files:read', reveal: 'files:reveal' },
   browser: {
     create: 'browser:create',
     close: 'browser:close',
@@ -20,6 +20,8 @@ export const IPC = {
     state: 'browser:state'
   },
   app: {
+    contextMenu: 'app:context-menu',
+    quoteSelection: 'app:quote-selection',
     shortcut: 'app:shortcut',
     pickFolder: 'app:pick-folder',
     openPath: 'app:open-path',
@@ -31,6 +33,9 @@ export const IPC = {
     logs: 'services:logs'
   }
 } as const
+
+export interface ContextMenuItem { id: string; label: string; enabled?: boolean; separator?: boolean }
+export interface ContextMenuRequest { items: ContextMenuItem[]; editable: boolean; selected: boolean; standard?: boolean }
 
 export type TerminalShell = 'powershell' | 'cmd' | 'sh'
 export interface TerminalSession { id: string; cwd: string; shell: string }

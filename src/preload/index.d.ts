@@ -2,6 +2,8 @@ import type { BrowserState, Fingerprint, ServiceName, ServicesState, Shortcut, V
 import type { TerminalSession, TerminalShell, TerminalEvent, ProjectFile } from '../shared/ipc'
 
 export interface DesktopApi {
+  onQuoteSelection(callback: (text: string) => void): () => void
+  contextMenu(request: import('../shared/ipc').ContextMenuRequest): Promise<string | null>
   terminal: {
     create(cwd?: string, shell?: TerminalShell): Promise<TerminalSession>
     write(id: string, data: string): Promise<void>
@@ -10,6 +12,7 @@ export interface DesktopApi {
     onEvent(callback: (event: TerminalEvent) => void): () => void
   }
   files: {
+    reveal(root: string, relative: string): Promise<void>
     list(root: string, relative: string): Promise<ProjectFile[]>
     read(root: string, relative: string): Promise<string>
   }

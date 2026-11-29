@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { showContextMenu, copyText } from '@/lib/context-menu'
 import { createPortal } from 'react-dom'
 import { useSidebarHost } from '@/components/layout/sidebar-host'
 import { useAui, useAuiState } from '@assistant-ui/react'
@@ -23,7 +24,11 @@ function ChatHeader() {
   const aui = useAui()
   const title = useAuiState((s) => s.threads.threadItems.find((t) => t.id === s.threads.mainThreadId)?.title)
   return (
-    <header className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
+    <header className="flex h-10 shrink-0 items-center gap-1 border-b px-2" onContextMenu={(event) => showContextMenu(event, [
+      { id: 'new-chat', label: 'New chat', run: () => aui.threads().switchToNewThread() },
+      { id: 'copy-chat-title', label: 'Copy chat title', enabled: Boolean(title), run: () => copyText(title || '') },
+      { id: 'toggle-workspace', label: workspaceVisible ? 'Hide workspace' : 'Show workspace', separator: true, run: () => toggleWorkspace(!workspaceVisible) },
+    ])}>
       <span className="truncate px-1 text-[13px] font-medium">{title || 'Chat'}</span>
       <Hint label="New chat" shortcut="Ctrl N" side="bottom">
         <Button variant="ghost" size="icon-sm" className="no-drag ml-auto" onClick={() => aui.threads().switchToNewThread()} aria-label="New chat">

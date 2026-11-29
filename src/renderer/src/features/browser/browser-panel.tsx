@@ -4,10 +4,19 @@ import { BrowserToolbar } from './browser-toolbar'
 import { BrowserViewport } from './browser-viewport'
 import { NewTabPage } from './new-tab-page'
 import { Button } from '@/components/ui/button'
+import { showContextMenu, copyText } from '@/lib/context-menu'
+import { useWorkspace } from '@/features/workspace/store'
 
 export function BrowserPanel({ tab, active = true }: { tab: BrowserTabState; active?: boolean }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col" onContextMenu={(event) => showContextMenu(event, [
+      { id: 'browser-back', label: 'Back', enabled: tab.canGoBack, run: () => window.desktop.browser.back(tab.id) },
+      { id: 'browser-forward', label: 'Forward', enabled: tab.canGoForward, run: () => window.desktop.browser.forward(tab.id) },
+      { id: 'browser-reload', label: tab.loading ? 'Stop loading' : 'Reload page', enabled: Boolean(tab.url), run: () => tab.loading ? window.desktop.browser.stop(tab.id) : window.desktop.browser.reload(tab.id) },
+      { id: 'browser-copy-url', label: 'Copy page address', enabled: Boolean(tab.url), separator: true, run: () => copyText(tab.url) },
+      { id: 'browser-duplicate', label: 'Duplicate tab', run: () => useWorkspace.getState().openBrowser(tab.url || undefined) },
+      { id: 'browser-close', label: 'Close tab', run: () => useWorkspace.getState().closeTab(tab.id) },
+    ])}>
       <BrowserToolbar tab={tab} />
       {tab.error && !tab.loading && !tab.certificateError && !tab.loadFailure && (
         <div className="flex items-center gap-2 border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">

@@ -8,6 +8,8 @@ import { agentApi } from '@/lib/services'
 import { useChanges } from './changes-store'
 import { DiffView } from './diff-view'
 import { ChangeTree } from './change-tree'
+import { showContextMenu } from '@/lib/context-menu'
+import { changeMenuActions } from './file-context-menu'
 
 export function ChangeCounts({ added, removed }: { added: number; removed: number }) {
   return <span className="inline-flex shrink-0 gap-1.5 font-mono text-xs tabular-nums"><span className="text-[#1a7f37] dark:text-[#3fb950]">+{added}</span><span className="text-[#cf222e] dark:text-[#f85149]">−{removed}</span></span>
@@ -71,7 +73,12 @@ export function ChangesPanel({ active = true }: { active?: boolean }) {
     try { const response = await agentApi<ProjectChangesResponse>(`/api/projects/${state.projectId}/changes`); state.receive(state.projectId, response) }
     catch (error) { state.fail(state.projectId, (error as Error).message) }
   }
-  return <div className="flex min-h-0 flex-1 flex-col">
+  return <div onContextMenu={(event) => showContextMenu(event, [
+    { id: 'refresh-changes', label: 'Refresh changes', run: refreshAll },
+    { id: 'expand-diffs', label: 'Expand all diffs', enabled: entries.length > 0, run: () => setClosed(new Set()) },
+    { id: 'collapse-diffs', label: 'Collapse all diffs', enabled: entries.length > 0, run: () => setClosed(new Set(entries.map((entry) => entry.id ?? entry.path))) },
+    { id: 'toggle-change-tree', label: treeVisible ? 'Hide changed files' : 'Show changed files', run: () => setTreeVisible(!treeVisible) },
+  ])} className="flex min-h-0 flex-1 flex-col">
     <header data-slot="changes-toolbar" className="flex min-h-12 flex-wrap items-center gap-2 border-b px-3 py-2 text-xs">
       <select aria-label="Review scope" value={state.scope} onChange={(event) => { state.setScope(event.target.value as typeof state.scope); setRemote(null); setClosed(new Set()) }} className="max-w-40 rounded-full border bg-muted px-2 py-1.5 outline-none">
         {state.scope === 'snapshot' && <option value="snapshot">Selected edit</option>}
@@ -92,7 +99,7 @@ export function ChangesPanel({ active = true }: { active?: boolean }) {
         {filtered.map((entry) => {
           const key = entry.id ?? entry.path
           const isClosed = closed.has(key)
-          return <section key={key} ref={(element) => { if (element) refs.current.set(key, element); else refs.current.delete(key) }} className="scroll-mt-0 border-b">
+          return <section onContextMenu={(event) => showContextMenu(event, [...changeMenuActions(entry), { id: "toggle-diff", label: isClosed ? "Expand diff" : "Collapse diff", run: () => setClosed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next }) }])} key={key} ref={(element) => { if (element) refs.current.set(key, element); else refs.current.delete(key) }} className="scroll-mt-0 border-b">
             <button onClick={() => setClosed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })} aria-expanded={!isClosed} aria-label={`Toggle diff for ${entry.path}`} className="sticky top-0 z-10 flex w-full items-center gap-2 border-b bg-panel px-3 py-2 text-start text-xs">{isClosed ? <ChevronRight className="size-3 shrink-0" /> : <ChevronDown className="size-3 shrink-0" />}<FileTypeIcon name={entry.path} /><span className="min-w-0 flex-1 truncate font-medium" title={`${entry.projectPath}/${entry.path}`}>{entry.path}</span><ChangeCounts added={entry.added} removed={entry.removed} /></button>
             {!isClosed && <DiffView change={entry} view="diff" />}
           </section>
