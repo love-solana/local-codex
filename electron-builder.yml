@@ -9,6 +9,8 @@ files:
   - out/renderer/**
   - package.json
 asar: true
+# node-pty ships Windows Node-API prebuilds; keep them instead of compiling with MSVC.
+npmRebuild: false
 asarUnpack:
   - node_modules/node-pty/**
 extraResources:

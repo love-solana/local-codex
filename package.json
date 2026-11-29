@@ -37,6 +37,7 @@
     "test:changes-e2e": "node scripts/changes-e2e.mjs",
     "test:schedules": "node scripts/schedules-e2e.mjs",
     "test:workspace": "node scripts/workspace-e2e.mjs",
+    "test:packaged-terminal": "node scripts/packaged-terminal-smoke.mjs",
     "test:browser-visualization": "node scripts/browser-visualization-e2e.mjs",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json",
