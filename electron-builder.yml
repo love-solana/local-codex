@@ -1,5 +1,5 @@
 appId: com.yuser1.electron-browser-builtin
-productName: Electron Browser Builtin
+productName: BuildX
 directories:
   output: dist
   buildResources: build
@@ -14,6 +14,8 @@ npmRebuild: false
 asarUnpack:
   - node_modules/node-pty/**
 extraResources:
+  - from: build/icon.png
+    to: build/icon.png
   - from: worker/runtime/ebb-worker
     to: services/python-worker
   - from: backend/target/release/ebb-backend.exe
@@ -27,12 +29,19 @@ extraResources:
       - pyproject.toml
       - uv.lock
 win:
+  icon: build/icon.ico
   target:
     - nsis
     - portable
 portable:
   artifactName: ${productName}-${version}-portable.${ext}
 nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   oneClick: false
   allowToChangeInstallationDirectory: true
   artifactName: ${productName}-${version}-setup.${ext}
+mac:
+  icon: build/icon.icns
+linux:
+  icon: build/icons

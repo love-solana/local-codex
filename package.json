@@ -1,6 +1,6 @@
 {
-  "name": "electron-browser-builtin",
-  "productName": "Electron Browser Builtin",
+  "name": "Gradient",
+  "productName": "Gradient",
   "version": "0.1.0",
   "description": "Desktop workspace shell: chat on the left, browser/files/terminal on the right",
   "main": "./out/main/index.js",
@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
-    "build": "electron-vite build",
+    "build": "npm run generate-icons && electron-vite build",
     "setup": "npm --prefix agent install && npm run setup:worker && npm run build:services",
     "setup:worker": "uv sync --project worker",
     "build:backend": "cargo build --release --manifest-path backend/Cargo.toml --target-dir backend/target",
@@ -24,6 +24,8 @@
     "test:reasoning-service": "node scripts/reasoning-service-e2e.mjs",
     "test:stop-e2e": "node scripts/reasoning-service-e2e.mjs --browser",
     "test:chat-metadata": "node scripts/chat-metadata-smoke.mjs",
+    "test:message-direction": "node scripts/message-direction-smoke.mjs",
+    "test:chat-titles": "node scripts/chat-title-service-smoke.mjs",
     "test:mcp": "node --test --test-isolation=none scripts/mcp-selection.test.cjs",
     "test:mcp-ui": "node scripts/mcp-composer-smoke.mjs",
     "test:attachments-electron": "node scripts/attachment-electron-smoke.mjs",
@@ -45,7 +47,8 @@
     "typecheck:agent": "npm --prefix agent run typecheck",
     "typecheck": "npm run typecheck:node && npm run typecheck:web && npm run typecheck:agent",
     "dist": "npm run build:services && npm run build && electron-builder --win",
-    "dist:dir": "npm run build:services && npm run build && electron-builder --win --dir"
+    "dist:dir": "npm run build:services && npm run build && electron-builder --win --dir",
+    "generate-icons": "python scripts/generate-icons.py"
   },
   "devDependencies": {
     "@ai-sdk/react": "^4.0.176",

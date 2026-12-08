@@ -4,6 +4,7 @@ import { resultFileChanges, type FileChangeResult } from '@shared/tool-results'
 import { useChanges } from '@/features/workspace/changes-store'
 import { ChangeCounts } from '@/features/workspace/changes-panel'
 import { cn } from '@/lib/utils'
+import { Image } from '@/components/assistant-ui/elements/image'
 
 export type ToolArgs = Record<string, unknown>
 export interface ToolDetailsProps { args: ToolArgs; result: unknown; running: boolean }
@@ -138,9 +139,18 @@ export const BrowserScrollDetails = browserDetails((a) => [['Direction', a.direc
 export const BrowserWaitDetails = browserDetails((a) => [['Waiting for', a.text], ['Milliseconds', a.ms]])
 export const BrowserReadDetails = browserDetails((a) => [['Page', a.tabId || 'Active tab']])
 export function BrowserScriptDetails({ args, result }: ToolDetailsProps) { return <div className="space-y-2"><p className="text-xs text-muted-foreground">Page JavaScript</p><Output>{textValue(args.expression)}</Output><ReadableResult value={result} /></div> }
-export function BrowserScreenshotDetails({ result }: ToolDetailsProps) {
+export function BrowserScreenshotDetails({ result, running }: ToolDetailsProps) {
   const item = objectValue(result)
-  return typeof item.data === 'string' && typeof item.mediaType === 'string' ? <img className="max-h-72 rounded-lg border object-contain" src={`data:${item.mediaType};base64,${item.data}`} alt={textValue(item.description) || 'Page screenshot'} /> : <p className="text-xs text-muted-foreground">Screenshot unavailable</p>
+  if (item.kind !== 'image' || typeof item.data !== 'string' || !item.data || !['image/jpeg', 'image/png', 'image/webp'].includes(String(item.mediaType))) {
+    return <p className="text-xs text-muted-foreground">{running ? 'Capturing the visible page…' : 'Screenshot unavailable'}</p>
+  }
+  const src = `data:${item.mediaType};base64,${item.data}`
+  const description = textValue(item.description) || 'Browser screenshot'
+  return <div data-slot="browser-screenshot-preview" className="my-1 w-28 max-w-full overflow-hidden rounded-lg border bg-muted/20">
+    <Image.Zoom src={src} alt={description}>
+      <Image.Preview src={src} alt={description} ratio="4:3" fit="contain" />
+    </Image.Zoom>
+  </div>
 }
 export const WebFetchDetails = browserDetails((a) => [['Address', a.url]])
 export function ScheduleDetails({ args, result }: ToolDetailsProps) {

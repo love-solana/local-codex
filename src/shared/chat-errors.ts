@@ -9,6 +9,7 @@ export interface ChatFailure {
 export interface RecoveryState {
   phase: 'connecting' | 'waiting' | 'compacting' | 'retrying' | 'streaming' | 'working' | 'waiting-approval' | 'complete' | 'failed' | 'cancelled'
   attempt: number
+  /** -1 means keep retrying until stopped. */
   maxRetries: number
   retryAt?: number
   failure?: ChatFailure
@@ -46,7 +47,8 @@ export function finishFailure(reason: unknown): Error | undefined {
   const value = typeof reason === 'object' && reason !== null ? (reason as { unified?: string }).unified : reason
   if (value === 'length') return new Error('Model output token limit reached before the response could finish.')
   if (value === 'content-filter') return new Error('The provider content filter stopped this response.')
-  if (['error', 'other', 'unknown', 'interrupted'].includes(String(value))) return new Error(`Provider ended the response with finish reason: ${value}.`)
+  if (value === 'unknown' || value === 'interrupted') return new Error('Provider connection ended before a finish event.')
+  if (['error', 'other'].includes(String(value))) return new Error(`Provider ended the response with finish reason: ${value}.`)
   return undefined
 }
 
@@ -75,6 +77,7 @@ export function classifyChatError(error: unknown): ChatFailure {
   if (/tool.{0,30}(result|response).{0,30}(missing|not found)|missing.{0,30}tool|invalid.{0,20}(conversation|message|history)|tool call.{0,40}(without|not have|must)|function (call|response).{0,100}(match|number|missing|equal)/.test(lower) || /MissingToolResults|InvalidPrompt/.test(String(item.name))) return result('history', 'This conversation cannot be continued', false, 'The interrupted turn has incomplete tool history. Start a new chat with a summary of the completed work; project files are retained.')
   if (/output token limit|step limit/.test(lower)) return result('limit', 'The agent reached a run limit', false, 'Completed changes are retained. Ask the agent to continue from the current files, or adjust the model output limit.')
   if (/content filter/.test(lower)) return result('permission', 'The provider stopped this response', false, 'Review the request or choose another model. The response did not complete.')
+  if (/provider connection ended before a finish/.test(lower)) return result('network', 'Connection interrupted', true, 'The interrupted model step will retry automatically. Completed actions are retained.')
   if (/without a finish|before a finish|empty response|invalid stream|finish reason:/.test(lower)) return result('protocol', 'The response did not complete', false, 'The provider or agent ended without a valid final response. Review completed actions before retrying; they will not be replayed automatically.')
   if (/missing or invalid token/.test(lower)) return result('authentication', 'Agent session authorization expired', false, 'Restart the app to reconnect to the local agent, then continue the conversation.')
   if (status === 401 || /invalid.{0,8}(api.?key|credential)|unauthorized/.test(lower)) return result('authentication', 'Provider authentication failed', false, 'Check the provider API key in Settings, then retry.')
@@ -86,7 +89,26 @@ export function classifyChatError(error: unknown): ChatFailure {
   if (status && status >= 500) return result('provider', 'Provider service unavailable', true, 'Retry later or choose another provider.')
   if (status === 409 || status === 425) return result('provider', 'Provider temporarily busy', true, 'Wait briefly and retry.')
   if (status && status >= 400) return result('request', status === 404 ? 'Model or endpoint not found' : 'Provider rejected the request', false, 'Check the model, endpoint and request settings before retrying.')
-  if (/fetch|network|econn|enotfound|socket|connection|offline|terminated/.test(lower)) return result('network', 'Connection interrupted', true, 'Check the connection and that the local agent is running.')
+  if (/fetch|network|econn|enotfound|socket|connection|offline|terminated|other side closed|failed to fetch|load failed/.test(lower)) return result('network', 'Connection interrupted', true, 'Check the connection and that the local agent is running.')
   return result('unknown', 'The request could not finish', false, 'Review the details, then retry or continue from the completed work.')
 }
 export const chatErrorText = (error: unknown) => JSON.stringify(classifyChatError(error))
+
+/** Fast initial retries, then progressively longer waits, capped at five minutes. */
+export function recoveryDelay(attempt: number, retryAfter?: string): number {
+  const schedule = [1000, 2000, 4000, 8000, 16000, 30000, 60000, 120000, 240000]
+  const backoff = schedule[Math.min(Math.max(0, attempt), schedule.length - 1)]!
+  const seconds = Number(retryAfter)
+  const serverWait = retryAfter == null ? 0 : Number.isFinite(seconds)
+    ? Math.max(0, seconds * 1000) : Math.max(0, Date.parse(retryAfter) - Date.now())
+  return Math.max(attempt >= schedule.length ? 300000 : backoff, Number.isFinite(serverWait) ? serverWait : 0)
+}
+
+export function recoveryWait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return }
+    const abort = () => { clearTimeout(timer); signal?.removeEventListener('abort', abort); reject(signal?.reason) }
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve() }, ms)
+    signal?.addEventListener('abort', abort, { once: true })
+  })
+}

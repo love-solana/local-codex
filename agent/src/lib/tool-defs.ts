@@ -81,7 +81,7 @@ export const TOOL_DEFS = {
     modes: ['chat', 'agent']
   },
   browser_screenshot: {
-    description: 'Take a screenshot of the visible part of the page to look at it.',
+    description: 'Capture the current visible browser viewport as an image you can inspect. Use when visual layout, images, charts, or the exact on-screen state matter. The captured image is also shown to the user in the browser action chain.',
     inputSchema: z.object({ tabId }),
     modes: ['chat', 'agent']
   },

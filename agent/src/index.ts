@@ -4,7 +4,6 @@ import { createModelCallToUIChunkTransform } from '@ai-sdk/workflow'
 import {
   convertToModelMessages,
   createAgentUIStream,
-  generateText,
   createUIMessageStreamResponse,
   readUIMessageStream,
   validateUIMessages,
@@ -30,9 +29,11 @@ import type { ReviewScope } from '../../src/shared/tool-results'
 import { chatErrorText, classifyChatError, finishFailure } from '../../src/shared/chat-errors'
 import { recoveryState, updateRecovery } from './lib/model-recovery'
 import { cancelModelRequest, cancelModelRun, modelRequestSignal, registerModelRun } from './lib/request-cancellation'
+import { startRequestStream, requestStream } from './lib/request-stream'
 import { cancelOnDisconnect, guardWorkflowStream, heartbeatStream } from './lib/run-stream'
 import { dataMessages, storeDataFile } from './lib/data-files'
 import { isDataFile, validChatId } from '../../src/shared/data-files'
+import { generateChatTitle } from './lib/chat-title'
 
 registerModelResolver()
 
@@ -48,7 +49,7 @@ app.use(
     origin: (origin) => origin || '*',
     allowHeaders: ['Authorization', 'Content-Type'],
     allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    exposeHeaders: ['x-workflow-run-id']
+    exposeHeaders: ['x-workflow-run-id', 'x-chat-resumable']
   })
 )
 
@@ -163,6 +164,7 @@ interface ChatBody {
   projectId?: string | null
   autoApprove?: boolean
   requestId?: string
+  retryMessageId?: string
   metadata?: { custom?: { manualRetry?: boolean } }
 }
 
@@ -178,7 +180,7 @@ async function chatContext(body: ChatBody) {
     threadId: body.threadId ?? body.id ?? null,
     turnId: body.messages.findLast((message) => message.role === 'user')?.id ?? null,
     requestId: body.requestId?.slice(0, 100) ?? null,
-    retryLimit: body.metadata?.custom?.manualRetry === true ? 0 : 5,
+    retryLimit: -1,
     providerId: selection.provider.id,
     modelId: selection.modelId
   }
@@ -201,77 +203,80 @@ app.post('/api/chat', async (c) => {
   if (body.mcpSelection !== undefined && (!body.mcpSelection || !Array.isArray(body.mcpSelection.serverIds) || !body.mcpSelection.serverIds.every((id) => typeof id === 'string') || !['on-demand', 'preload'].includes(body.mcpSelection.loading))) return c.json({ error: 'Invalid MCP selection' }, 400)
   const chatId = body.threadId ?? body.id
   const messages = await validateUIMessages({ messages: chatId ? await dataMessages(body.messages, chatId) : body.messages })
+  if (body.retryMessageId && (messages.at(-1)?.role !== 'assistant' || messages.at(-1)?.id !== body.retryMessageId)) return c.json({ error: 'Retry must continue the latest assistant response.' }, 400)
   body.requestId ||= crypto.randomUUID()
-  const signal = modelRequestSignal(body.requestId)
-  const cancelled = () => {
-    cancelModelRequest(body.requestId!)
-    updateRecovery(body.requestId, { phase: 'cancelled', attempt: 0, maxRetries: 0 })
-  }
-  if (c.req.raw.signal.aborted) cancelled()
-  else c.req.raw.signal.addEventListener('abort', cancelled, { once: true })
-  const { selection, ctx, instructions } = await chatContext(body)
-  signal.throwIfAborted()
-  const info = (await cachedModels(selection.provider.id).catch(() => [])).find((m) => m.id === selection.modelId)
-  const capabilities = modelCapabilities(selection.provider, info ?? { id: selection.modelId, name: selection.modelId })
-  const config = capabilities.reasoningConfig
-  const reasoningEffort = selectedEffort(config, body.reasoningEffort)
-  if (body.reasoningEffort != null && !reasoningEffort) return c.json({ error: 'Unsupported reasoning effort for this model. Refresh models or choose provider default.' }, 400)
-  const autoApprove = Boolean(body.autoApprove)
-  const metadata = { providerId: selection.provider.id, modelId: selection.modelId, providerName: selection.provider.name, mode: body.mode ?? 'chat' }
+  return startRequestStream(body.requestId, async () => {
+    const signal = modelRequestSignal(body.requestId!)
+    const { selection, ctx, instructions } = await chatContext(body)
+    signal.throwIfAborted()
+    const info = (await cachedModels(selection.provider.id).catch(() => [])).find((m) => m.id === selection.modelId)
+    const capabilities = modelCapabilities(selection.provider, info ?? { id: selection.modelId, name: selection.modelId })
+    const config = capabilities.reasoningConfig
+    const reasoningEffort = selectedEffort(config, body.reasoningEffort)
+    if (body.reasoningEffort != null && !reasoningEffort) return c.json({ error: 'Unsupported reasoning effort for this model. Refresh models or choose provider default.' }, 400)
+    const autoApprove = Boolean(body.autoApprove)
+    const metadata = { providerId: selection.provider.id, modelId: selection.modelId, providerName: selection.provider.name, mode: body.mode ?? 'chat' }
 
-  if (body.mode === 'agent') {
-    const modelMessages = await convertToModelMessages(messages, { tools: desktopTools('agent', ctx) })
-    const run = await start(agentWorkflow, [
-      {
-        messages: modelMessages,
-        providerId: selection.provider.id,
-        providerKind: selection.provider.kind,
-        modelId: selection.modelId,
-        contextWindow: info?.contextWindow,
-        reasoningEffort,
-        reasoningConfig: config,
-        mcpSelection: body.mcpSelection,
-        instructions: instructions('agent', autoApprove),
-        ctx,
-        autoApprove
-      }
-    ])
-    registerModelRun(body.requestId, run.runId)
-    const abortRun = () => { void run.cancel().catch(() => {}) }
-    const stop = () => { cancelled() }
-    if (signal.aborted) abortRun()
-    else signal.addEventListener('abort', abortRun, { once: true })
-    const dispose = () => { c.req.raw.signal.removeEventListener('abort', cancelled); signal.removeEventListener('abort', abortRun) }
-    void run.returnValue.then(dispose, dispose)
-    const response = createUIMessageStreamResponse({
-      stream: withCompactionEvents(guardWorkflowStream(run.readable.pipeThrough(createModelCallToUIChunkTransform()), run.returnValue, (state) => updateRecovery(ctx.requestId, state)).pipeThrough(new TransformStream({
-        transform(chunk, controller) {
-          controller.enqueue(chunk.type === 'finish' ? { ...chunk, messageMetadata: { ...metadata, workedMs: Date.now() - startedAt } } : chunk)
+    if (body.mode === 'agent') {
+      const modelMessages = await convertToModelMessages(messages, { tools: desktopTools('agent', ctx) })
+      const run = await start(agentWorkflow, [
+        {
+          messages: modelMessages,
+          providerId: selection.provider.id,
+          providerKind: selection.provider.kind,
+          modelId: selection.modelId,
+          contextWindow: info?.contextWindow,
+          reasoningEffort,
+          reasoningConfig: config,
+          mcpSelection: body.mcpSelection,
+          instructions: instructions('agent', autoApprove),
+          ctx,
+          autoApprove
         }
-      })), body.requestId),
-      headers: { 'x-workflow-run-id': run.runId }
-    })
-    return new Response(
-      cancelOnDisconnect(heartbeatStream(response.body!), c.req.raw.signal, stop, () => c.req.raw.signal.removeEventListener('abort', cancelled)),
-      { status: response.status, headers: response.headers }
-    )
-  }
-
-  const agent = await createChatAgent({ selection, ctx, mcpSelection: body.mcpSelection, instructions: instructions('chat', autoApprove), autoApprove, reasoningEffort, reasoningConfig: config, contextWindow: info?.contextWindow })
-  const stream = await createAgentUIStream({
-    agent,
-    uiMessages: messages,
-    sendReasoning: true,
-    abortSignal: signal,
-    onError: (error) => { updateRecovery(ctx.requestId, { phase: 'failed', attempt: 0, maxRetries: ctx.retryLimit ?? 5, failure: classifyChatError(error) }); return chatErrorText(error) },
-    messageMetadata: ({ part }) => {
-      if (part.type === 'start') return metadata
-      if (part.type === 'finish') return { ...metadata, workedMs: Date.now() - startedAt, usage: part.totalUsage }
-      return undefined
+      ])
+      registerModelRun(body.requestId!, run.runId)
+      const abortRun = () => { void run.cancel().catch(() => {}) }
+      if (signal.aborted) abortRun()
+      else signal.addEventListener('abort', abortRun, { once: true })
+      const dispose = () => { signal.removeEventListener('abort', abortRun) }
+      void run.returnValue.then(dispose, dispose)
+      const response = createUIMessageStreamResponse({
+        stream: withCompactionEvents(guardWorkflowStream(run.readable.pipeThrough(createModelCallToUIChunkTransform()), run.returnValue, (state) => updateRecovery(ctx.requestId, state)).pipeThrough(new TransformStream({
+          transform(chunk, controller) {
+            controller.enqueue(chunk.type === 'start' && body.retryMessageId ? { ...chunk, messageId: body.retryMessageId } : chunk.type === 'finish' ? { ...chunk, messageMetadata: { ...metadata, workedMs: Date.now() - startedAt } } : chunk)
+          }
+        })), body.requestId!),
+        headers: { 'x-workflow-run-id': run.runId }
+      })
+      return new Response(
+        heartbeatStream(response.body!),
+        { status: response.status, headers: response.headers }
+      )
     }
+
+    const agent = await createChatAgent({ selection, ctx, mcpSelection: body.mcpSelection, instructions: instructions('chat', autoApprove), autoApprove, reasoningEffort, reasoningConfig: config, contextWindow: info?.contextWindow })
+    const stream = await createAgentUIStream({
+      agent,
+      uiMessages: messages,
+      sendReasoning: true,
+      abortSignal: signal,
+      onError: (error) => { updateRecovery(ctx.requestId, { phase: 'failed', attempt: 0, maxRetries: ctx.retryLimit ?? -1, failure: classifyChatError(error) }); return chatErrorText(error) },
+      messageMetadata: ({ part }) => {
+        if (part.type === 'start') return metadata
+        if (part.type === 'finish') return { ...metadata, workedMs: Date.now() - startedAt, usage: part.totalUsage }
+        return undefined
+      }
+    })
+    const response = createUIMessageStreamResponse({ stream: withCompactionEvents(stream, body.requestId!) })
+    return new Response(heartbeatStream(response.body!), { status: response.status, headers: response.headers })
   })
-  const response = createUIMessageStreamResponse({ stream: withCompactionEvents(stream, body.requestId) })
-  return new Response(cancelOnDisconnect(heartbeatStream(response.body!), c.req.raw.signal, cancelled, () => c.req.raw.signal.removeEventListener('abort', cancelled)), { status: response.status, headers: response.headers })
+})
+
+app.get('/api/chat/requests/:id/stream', async (c) => requestStream(c.req.param('id'), Math.max(0, Number(c.req.query('offset')) || 0)) ?? c.json({ error: 'Request not found' }, 404))
+app.delete('/api/chat/requests/:id', (c) => {
+  cancelModelRequest(c.req.param('id'))
+  updateRecovery(c.req.param('id'), { phase: 'cancelled', attempt: 0, maxRetries: -1 })
+  return c.json({ stopped: true })
 })
 
 app.get('/api/chat/recovery/:id', (c) => c.json(recoveryState(c.req.param('id')) ?? null))
@@ -315,16 +320,8 @@ app.post('/api/threads/:id/title', async (c) => {
   if (completed === true && firstText && reply) {
     try {
       const selection = await resolveModel(providerId, modelId)
-      const { text } = await generateText({
-        model: createLanguageModel(selection.provider, selection.modelId),
-        system: 'Write a short conversation title in 3–6 words. Return only the title.',
-        prompt: JSON.stringify({ question: firstText.slice(0, 2000), reply }),
-        maxOutputTokens: 64,
-        maxRetries: 0,
-        abortSignal: AbortSignal.any([c.req.raw.signal, AbortSignal.timeout(15000)])
-      })
-      const cleaned = text.trim().split('\n')[0].replace(/^["'“]+|["'”]+$/g, '').trim()
-      if (cleaned) title = cleaned.slice(0, 80)
+      const generated = await generateChatTitle(selection, firstText, reply, c.req.raw.signal)
+      if (generated) title = generated
     } catch { /* Keep a short title if the provider cannot generate one. */ }
   }
   await backend(`/threads/${id}`, { method: 'PATCH', body: { title } }).catch(() => {})

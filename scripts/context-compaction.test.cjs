@@ -114,7 +114,12 @@ test('a silent open stream waits beyond three minutes without retrying or claimi
   assert.equal(calls, 1)
   assert.equal(recoveryState(id).phase, 'waiting')
   send.enqueue({ type: 'text-start', id: 't' })
-  assert.equal((await reading).value.type, 'text-start')
+  // Partial output is held until this model step succeeds, so it can recover safely.
+  let delivered = false
+  void reading.then(() => { delivered = true })
+  await Promise.resolve()
+  assert.equal(delivered, false)
   send.enqueue({ type: 'finish', finishReason: { unified: 'stop' }, usage: {} }); send.close()
+  assert.equal((await reading).value.type, 'text-start')
   await reader.read(); await reader.read(); reader.releaseLock()
 })

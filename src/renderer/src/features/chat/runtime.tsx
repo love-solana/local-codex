@@ -1,4 +1,6 @@
 import { EMPTY_MCP_SELECTION, useMcpSelection } from './mcp-store'
+import { useMessageDirection } from './message-direction'
+import { useStoredMessageTimes } from './message-time'
 import { currentReasoningEffort } from './chat-store'
 import { useEffect, useMemo, useRef, type ReactNode } from 'react'
 import {
@@ -24,6 +26,7 @@ interface StoredMessage {
   parent_id: string | null
   format: string
   content: Record<string, unknown>
+  created_at?: string
 }
 
 function useThreadAdapters() {
@@ -39,6 +42,9 @@ function useThreadAdapters() {
           const { remoteId } = aui.threadListItem().getState()
           if (!remoteId) return { messages: [] }
           const rows = await backendApi<StoredMessage[]>(`/threads/${remoteId}/messages`)
+          useStoredMessageTimes.setState((state) => ({
+            times: { ...state.times, ...Object.fromEntries(rows.filter((row) => row.created_at).map((row) => [row.id, row.created_at!])) }
+          }))
           return {
             messages: rows
               .filter((row) => row.format === fmt.format)
@@ -104,6 +110,7 @@ const threadListAdapter: RemoteThreadListAdapter = {
     const mode = custom?.mode ?? prefs.mode
     const thread = await backendApi<ThreadRecord>('/threads', { method: 'POST', body: { project_id: projectId, mode } })
     useMcpSelection.getState().initialize(_threadId, thread.id)
+    useMessageDirection.getState().initialize(_threadId, thread.id)
     useChatData.getState().touchThread(thread.id, new Date(thread.updated_at).getTime())
     return { remoteId: thread.id }
   },

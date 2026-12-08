@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { AssistantRuntimeProvider, useLocalRuntime } from '@assistant-ui/react'
+import { toolUIs } from '@/features/chat/tool-ui'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { WorkspacePanel } from '@/features/workspace/workspace-panel'
@@ -32,7 +33,8 @@ const mcpMessages = [{ id: 'mcp-preview', role: 'assistant' as const, status: { 
 
 function Preview() {
   const state = new URLSearchParams(window.location.search).get('state')
-  const initialMessages = state === 'long-list' ? [{ id: 'long-list', role: 'assistant' as const, status: { type: 'complete' as const, reason: 'stop' as const }, content: Array.from({ length: 23 }, (_, index) => call(`long-${index}`, index % 2 ? 'browser_snapshot' : 'browser_click', { ref: `e${index + 1}` }, { clicked: `e${index + 1}` })) }] : state === 'streaming' ? [] : state === 'approval' ? [{ id: 'approval', role: 'assistant' as const, status: { type: 'requires-action' as const, reason: 'tool-calls' as const }, content: [call('approve-shell', 'run_command', { command: 'cargo run', shell: 'powershell' }, undefined, { approval: { id: 'approval-one' } })] }] : messages
+  const screenshot = (window as unknown as { screenshotFixture?: unknown }).screenshotFixture
+  const initialMessages = state === 'screenshots' ? [{ id: 'screenshots', role: 'assistant' as const, status: { type: 'complete' as const, reason: 'stop' as const }, content: [call('inspect-page', 'browser_snapshot', {}, { text: 'Demo webpage' }), call('capture-page', 'browser_screenshot', {}, screenshot), call('failed-capture', 'browser_screenshot', {}, { error: 'The site failed to load' }, { isError: true })] }] : state === 'long-list' ? [{ id: 'long-list', role: 'assistant' as const, status: { type: 'complete' as const, reason: 'stop' as const }, content: Array.from({ length: 23 }, (_, index) => call(`long-${index}`, index % 2 ? 'browser_snapshot' : 'browser_click', { ref: `e${index + 1}` }, { clicked: `e${index + 1}` })) }] : state === 'streaming' ? [] : state === 'approval' ? [{ id: 'approval', role: 'assistant' as const, status: { type: 'requires-action' as const, reason: 'tool-calls' as const }, content: [call('approve-shell', 'run_command', { command: 'cargo run', shell: 'powershell' }, undefined, { approval: { id: 'approval-one' } })] }] : messages
   const runtime = useLocalRuntime({ async *run() {
     if (state !== 'streaming') { yield { content: [{ type: 'text', text: 'Preview only' }] }; return }
     const wait = () => new Promise<void>(resolve => Object.assign(window, { advanceToolPreview: resolve }))
@@ -48,7 +50,7 @@ function Preview() {
     yield { content: [...completed, { type: 'text', text: 'Streaming response begins. Finished.' }] }
   } }, { initialMessages: state === 'mcp' ? mcpMessages : initialMessages })
   Object.assign(window, { startToolPreview: () => runtime.thread.append({ role: 'user', content: [{ type: 'text', text: 'Browse and click' }] }) })
-  return <TooltipProvider><AssistantRuntimeProvider runtime={runtime}><div className="flex h-screen flex-col bg-background text-foreground"><header className="border-b px-4 py-2 text-xs text-muted-foreground">Tool activity preview · fixture data</header><div className="grid min-h-0 flex-1 grid-cols-2"><div className="min-h-0 border-e"><Thread /></div><WorkspacePanel /></div></div></AssistantRuntimeProvider></TooltipProvider>
+  return <TooltipProvider><AssistantRuntimeProvider runtime={runtime}>{toolUIs}<div className="flex h-screen flex-col bg-background text-foreground"><header className="border-b px-4 py-2 text-xs text-muted-foreground">Tool activity preview · fixture data</header><div className="grid min-h-0 flex-1 grid-cols-2"><div className="min-h-0 border-e"><Thread /></div><WorkspacePanel /></div></div></AssistantRuntimeProvider></TooltipProvider>
 }
 document.documentElement.classList.add('dark')
 createRoot(document.getElementById('root')!).render(<Preview />)

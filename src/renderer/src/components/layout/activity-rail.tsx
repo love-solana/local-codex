@@ -39,7 +39,7 @@ export function ActivityRail() {
         {items.map(({ id, label, icon: Icon, run, active }) => (
           <Hint key={id} label={label} side="right">
             <Button variant="ghost" size="icon" aria-label={label} onClick={run} className={cn('relative', active && id !== 'home' && 'bg-accent text-foreground')}>
-              <Icon />
+              {id === 'home' ? <img src="./app-logo.png" alt="" className="size-5 rounded object-contain" draggable={false} /> : <Icon />}
             </Button>
           </Hint>
         ))}

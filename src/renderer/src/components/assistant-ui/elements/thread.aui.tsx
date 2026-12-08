@@ -3,6 +3,8 @@
 import { MessageGeneratedFiles } from '@/features/chat/generated-files';
 import { useMessageContextMenu } from '@/features/chat/message-context-menu';
 import { showContextMenu } from '@/lib/context-menu';
+import { useChatDirection } from '@/features/chat/message-direction';
+import { MessageTime } from '@/features/chat/message-time';
 
 import {
   ComposerAddAttachment,
@@ -250,10 +252,12 @@ const ThreadRoot: FC<{ isEmpty: boolean; autoFocus: boolean }> = ({
   isEmpty,
   autoFocus,
 }) => {
+  const { direction } = useChatDirection();
   const { Welcome = ThreadWelcome } = useContext(ThreadComponentsContext);
 
   return (
     <ThreadPrimitive.Root
+      data-message-direction={direction}
       onContextMenu={(event) => {
         const root = event.currentTarget;
         showContextMenu(event, [{ id: 'scroll-latest', label: 'Scroll to latest message', run: () => { const viewport = root.querySelector<HTMLElement>('[data-slot="aui_thread-viewport"]'); viewport?.scrollTo({ top: viewport.scrollHeight, behavior: 'smooth' }); } }]);
@@ -726,6 +730,7 @@ const AssistantMessage: FC = () => {
       >
         <BranchPicker />
         <AssistantActionBar />
+        <AuiIf condition={(s) => s.message.status?.type !== 'running'}><MessageTime /></AuiIf>
       </div>
     </MessagePrimitive.Root>
   );
@@ -735,7 +740,7 @@ const AssistantActionBar: FC = () => {
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
+      autohide="never"
       className="aui-assistant-action-bar-root text-muted-foreground animate-in fade-in col-start-3 row-start-2 -ms-1 flex gap-1 duration-200"
     >
       <ActionBarPrimitive.Copy render={<TooltipIconButton tooltip="Copy" />}><AuiIf condition={(s) => s.message.isCopied}>
@@ -747,7 +752,7 @@ const AssistantActionBar: FC = () => {
         <ActionBarPrimitive.FeedbackPositive render={<TooltipIconButton tooltip="Helpful" className="data-[submitted=true]:bg-accent data-[submitted=true]:text-accent-foreground" />}><ThumbsUpIcon /></ActionBarPrimitive.FeedbackPositive>
         <ActionBarPrimitive.FeedbackNegative render={<TooltipIconButton tooltip="Not helpful" className="data-[submitted=true]:bg-accent data-[submitted=true]:text-accent-foreground" />}><ThumbsDownIcon /></ActionBarPrimitive.FeedbackNegative>
       </AuiIf>
-      <ActionBarPrimitive.Reload render={<TooltipIconButton tooltip="Refresh" />}><RefreshCwIcon /></ActionBarPrimitive.Reload>
+      <ActionBarPrimitive.Reload render={<TooltipIconButton tooltip="Rerun response" />}><RefreshCwIcon /></ActionBarPrimitive.Reload>
       <ActionBarMorePrimitive.Root>
         <ActionBarMorePrimitive.Trigger render={<TooltipIconButton tooltip="More" className="data-[state=open]:bg-accent" />}><MoreHorizontalIcon /></ActionBarMorePrimitive.Trigger>
         <ActionBarMorePrimitive.Content
@@ -808,7 +813,8 @@ const UserMessage: FC = () => {
             components={{ File: UserFilePart, Image: UserImagePart }}
           />
         </div>
-        <div className="aui-user-action-bar-wrapper absolute start-0 top-1/2 -translate-x-full -translate-y-1/2 pe-2 peer-empty:hidden rtl:translate-x-full">
+        <div className="aui-user-action-bar-wrapper mt-1 flex items-center justify-end gap-1 peer-empty:hidden" dir="ltr">
+          <MessageTime />
           <UserActionBar />
         </div>
       </div>
@@ -825,9 +831,13 @@ const UserActionBar: FC = () => {
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
-      autohide="not-last"
-      className="aui-user-action-bar-root flex flex-col items-end"
+      autohide="never"
+      className="aui-user-action-bar-root flex items-center gap-1 text-muted-foreground"
     >
+      <ActionBarPrimitive.Copy render={<TooltipIconButton tooltip="Copy message" className="aui-user-action-copy" />}>
+        <AuiIf condition={(s) => s.message.isCopied}><CheckIcon /></AuiIf>
+        <AuiIf condition={(s) => !s.message.isCopied}><CopyIcon /></AuiIf>
+      </ActionBarPrimitive.Copy>
       <ActionBarPrimitive.Edit render={<TooltipIconButton tooltip="Edit" className="aui-user-action-edit" />}><PencilIcon /></ActionBarPrimitive.Edit>
     </ActionBarPrimitive.Root>
   );

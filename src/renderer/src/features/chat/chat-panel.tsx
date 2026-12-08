@@ -15,6 +15,7 @@ import { ChatSidebar } from './sidebar'
 import { toolUIs } from './tool-ui'
 import { ProjectChangesSync } from '@/features/workspace/changes-sync'
 import { useWorkspace } from '@/features/workspace/store'
+import { ChatDirectionButton } from './message-direction'
 
 const THREAD_COMPONENTS = { Welcome, ComposerExtra, ComposerHeader }
 
@@ -30,8 +31,9 @@ function ChatHeader() {
       { id: 'toggle-workspace', label: workspaceVisible ? 'Hide workspace' : 'Show workspace', separator: true, run: () => toggleWorkspace(!workspaceVisible) },
     ])}>
       <span className="truncate px-1 text-[13px] font-medium">{title || 'Chat'}</span>
+      <ChatDirectionButton className="ml-auto" />
       <Hint label="New chat" shortcut="Ctrl N" side="bottom">
-        <Button variant="ghost" size="icon-sm" className="no-drag ml-auto" onClick={() => aui.threads().switchToNewThread()} aria-label="New chat">
+        <Button variant="ghost" size="icon-sm" className="no-drag" onClick={() => aui.threads().switchToNewThread()} aria-label="New chat">
           <SquarePen />
         </Button>
       </Hint>

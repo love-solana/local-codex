@@ -239,3 +239,41 @@
 .agent-click-rings { transform-origin:6px 6px; animation:agent-click-rings 1.1s ease-out infinite }
 .agent-tool-scroll { animation:agent-tool-scroll 1s ease-in-out infinite }
 @media (prefers-reduced-motion:reduce) { .agent-tool-icon,.agent-tool-icon svg { animation:none!important } .agent-click-rings { display:none } }
+
+/* Reserve footer space so revealing controls never shifts the conversation. */
+.aui-user-message-content-wrapper .aui-user-action-bar-wrapper {
+  visibility: hidden;
+}
+.aui-user-message-content-wrapper:hover .aui-user-action-bar-wrapper,
+.aui-user-message-content-wrapper:focus-within .aui-user-action-bar-wrapper {
+  visibility: visible;
+}
+[data-slot="aui_assistant-message-root"] [data-slot="message-time"] {
+  visibility: hidden;
+}
+[data-slot="aui_assistant-message-root"]:hover [data-slot="message-time"],
+[data-slot="aui_assistant-message-root"]:focus-within [data-slot="message-time"] {
+  visibility: visible;
+}
+
+/* Manual per-chat reading direction; UI controls and workspace panes stay unchanged. */
+.aui-thread-root[data-message-direction="rtl"] .aui-md,
+.aui-thread-root[data-message-direction="rtl"] .aui-user-message-content {
+  direction: rtl;
+  text-align: right;
+}
+.aui-thread-root[data-message-direction="rtl"] .aui-md pre,
+.aui-thread-root[data-message-direction="rtl"] .aui-md .aui-code-header-root,
+.aui-thread-root[data-message-direction="rtl"] .aui-tool-fallback-root .aui-md {
+  direction: ltr;
+  text-align: left;
+}
+.aui-thread-root[data-message-direction="rtl"] .aui-md-inline-code {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+/* Lucide outline weight, matching the compact desktop reference. */
+.lucide {
+  stroke-width: 1.5;
+}

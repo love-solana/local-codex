@@ -1228,6 +1228,8 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
   respondToApproval,
 }) => {
   const isRequiresAction = status?.type === "requires-action";
+  const screenshot = objectValue(result);
+  const hasScreenshot = toolName === 'browser_screenshot' && status?.type === 'complete' && !isError && !toolResultFailed(result) && screenshot.kind === 'image' && typeof screenshot.data === 'string' && screenshot.data.length > 0;
   const DetailComponent = toolDetailsComponent(toolName);
   const toolArgs = objectValue(args);
   const change = status?.type === 'complete' && !isError && isFileChange(result) ? result : null;
@@ -1235,7 +1237,8 @@ const ToolFallbackImpl: ToolCallMessagePartComponent = ({
     approval != null ||
     (isRequiresAction && offersInterruptAction(status, approval, interrupt));
 
-  const [open, setOpen] = useState(isRequiresAction);
+  const [open, setOpen] = useState(isRequiresAction || hasScreenshot);
+  useLayoutEffect(() => { if (hasScreenshot) setOpen(true); }, [hasScreenshot]);
   const [prevRequiresAction, setPrevRequiresAction] =
     useState(isRequiresAction);
   if (isRequiresAction !== prevRequiresAction) {

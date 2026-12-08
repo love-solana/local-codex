@@ -71,6 +71,8 @@ try {
   page.setDefaultTimeout(25000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
+  const chatPosts = []
+  page.on('request', (request) => { if (request.method() === 'POST' && request.url().endsWith('/api/chat')) chatPosts.push(request.postDataJSON()) })
   await page.goto(`http://127.0.0.1:${vite.httpServer.address().port}/integration`)
   await page.getByRole('button', { name: 'Select reasoning effort', exact: true }).click()
   await page.getByRole('button', { name: 'Choose model', exact: true }).waitFor()
@@ -82,7 +84,6 @@ try {
   await mkdir(screenshotDir, { recursive: true })
   for (const [mode, prompt, category] of [
     ['chat', '[[empty]] no final answer', 'protocol'],
-    ['chat', '[[truncate]] connection ends early', 'protocol'],
     ['chat', '[[output-limit]] token limit', 'limit'],
     ['agent', '[[fail:401:999]] durable authentication failure', 'authentication'],
     ['agent', '[[output-limit]] durable output limit', 'limit'],
@@ -102,6 +103,58 @@ try {
     assert.equal(await page.locator('[data-slot="chat-recovery-notice"]').count(), 0)
     await page.getByRole('button', { name: 'Send message', exact: true }).waitFor()
   }
+  for (const mode of ['chat', 'agent']) {
+    await page.evaluate(async (selected) => (await import('/src/renderer/src/features/chat/chat-store.ts')).useChatPrefs.getState().setMode(selected), mode)
+    const executionFile = `retry-${mode}.txt`
+    const command = process.platform === 'win32' ? `echo once>>${executionFile}` : `echo once >> ${executionFile}`
+    const prompt = `[[tool:run_command ${JSON.stringify({ command, shell: process.platform === 'win32' ? 'cmd' : 'bash' })}]] [[fail-after-tool:401:2]] Retry ${mode} in place`
+    await composer.fill(prompt); await composer.press('Enter')
+    const failed = async () => {
+      const states = await page.evaluate(async () => Object.values((await import('/src/renderer/src/features/chat/recovery.tsx')).useRecovery.getState().records))
+      return states.at(-1)?.phase === 'failed'
+    }
+    await waitFor(failed, `${mode} failure after tool progress`)
+    await page.getByRole('button', { name: 'Retry', exact: true }).last().waitFor()
+    await page.getByRole('button', { name: 'Send message', exact: true }).waitFor()
+    const originalRequest = chatPosts.at(-1)
+    const assistantCount = await page.locator('[data-slot="aui_assistant-message-root"]').count()
+    let assistantId
+    for (let retry = 0; retry < 2; retry++) {
+      const postCount = chatPosts.length
+      await page.getByRole('button', { name: 'Retry', exact: true }).last().click()
+      await waitFor(async () => chatPosts.length > postCount, `${mode} retry POST`)
+      const request = chatPosts.at(-1)
+      assert.equal(request.trigger, 'submit-message')
+      assert.equal(request.messages.filter((m) => m.role === 'user').length, originalRequest.messages.filter((m) => m.role === 'user').length)
+      const assistant = request.messages.at(-1)
+      assert.equal(assistant.role, 'assistant')
+      assert.equal(request.retryMessageId, assistant.id)
+      assistantId ??= assistant.id
+      assert.equal(assistant.id, assistantId)
+      assert.ok(assistant.parts.some((part) => part.type === 'tool-run_command' && part.state === 'output-available'))
+      if (retry === 0) await waitFor(failed, `${mode} retry fails in place`)
+      else await page.getByText('The tool finished. You can review saved file edits in the Changes pane.', { exact: true }).last().waitFor()
+      await page.getByRole('button', { name: 'Send message', exact: true }).waitFor()
+      assert.equal(await page.locator('[data-slot="aui_assistant-message-root"]').count(), assistantCount)
+      assert.equal(await page.locator('.aui-branch-picker-root').filter({ hasText: '2 / 2' }).count(), 0)
+    }
+    assert.equal((await readFile(path.join(projectPath, executionFile), 'utf8')).trim(), 'once', 'Retry must not execute the completed command twice')
+    const thread = (await call(urls.backend, '/threads')).find((row) => row.project_id === project.id)
+    await waitFor(async () => {
+      const saved = await call(urls.backend, `/threads/${thread.id}/messages`)
+      return saved.filter((row) => row.id === assistantId).length === 1 && JSON.stringify(saved.find((row) => row.id === assistantId)).includes('The tool finished.')
+    }, `${mode} continued response saved under its original message ID`)
+    console.log(`Verified ${mode}: repeated Retry keeps one response and executes its command once`)
+  }
+  // An interrupted provider stream now stays active until stopped.
+  await page.evaluate(async () => (await import('/src/renderer/src/features/chat/chat-store.ts')).useChatPrefs.getState().setMode('chat'))
+  await composer.fill('[[truncate]] connection ends early'); await composer.press('Enter')
+  const recoveryCard = page.locator('[data-slot="chat-recovery-notice"]')
+  await recoveryCard.waitFor()
+  assert.match(await recoveryCard.innerText(), /Reconnecting/)
+  await page.getByRole('button', { name: 'Stop generating', exact: true }).click()
+  await page.getByText('Run cancelled. Completed actions are retained.', { exact: true }).waitFor()
+  console.log('Verified truncated provider output retries until Stop')
   await page.screenshot({ path: path.join(screenshotDir, 'failure.png') })
   await composer.fill('Healthy after interrupted responses'); await composer.press('Enter')
   await page.getByText('Echo: Healthy after interrupted responses', { exact: true }).waitFor()

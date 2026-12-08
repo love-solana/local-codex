@@ -69,6 +69,10 @@ try {
     throw new Error('Context menu did not open')
   }
   const user = page.locator('[data-slot="aui_user-message-root"]')
+  await user.hover()
+  await user.getByRole('button', { name: 'Copy message', exact: true }).click()
+  await user.locator('.aui-user-action-copy .lucide-check').waitFor()
+  assert.equal(await page.evaluate(() => globalThis.testClipboard), 'Please inspect this project.')
   const userItems = await menu(user, 'copy-message')
   assert.ok(userItems.some((item) => item.label === 'Edit message'), JSON.stringify({ items: userItems, html: await user.innerHTML() }))
   await page.waitForTimeout(100)

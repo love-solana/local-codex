@@ -6,7 +6,7 @@ import path from 'node:path'
 import { _electron } from 'playwright-core'
 
 const root = path.resolve(import.meta.dirname, '..')
-const executablePath = path.resolve(process.argv[2] || path.join(root, 'dist/win-unpacked/Electron Browser Builtin.exe'))
+const executablePath = path.resolve(process.argv[2] || path.join(root, 'dist/win-unpacked/BuildX.exe'))
 const profile = await mkdtemp(path.join(tmpdir(), 'ebb-packaged-terminal-'))
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE

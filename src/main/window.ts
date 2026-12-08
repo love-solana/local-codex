@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, shell } from 'electron'
 
 export const TITLEBAR_HEIGHT = 32
 const BACKGROUND = '#131313'
@@ -15,7 +15,8 @@ export function createMainWindow(): BrowserWindow {
     // Keep startup visible even if Chromium never emits ready-to-show.
     show: true,
     backgroundColor: BACKGROUND,
-    title: 'Electron Browser Builtin',
+    title: 'BuildX',
+    icon: join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'build/icon.png'),
     titleBarStyle: 'hidden',
     ...(isMac
       ? { trafficLightPosition: { x: 14, y: 13 } }

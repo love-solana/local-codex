@@ -154,7 +154,7 @@ export function ReasoningPicker() {
   const threeLevels = config.efforts.length === 3
   // The native thumb center travels between two half-thumb insets.
   const fillWidth = threeLevels
-    ? (index < 0 ? 0 : `${25 + progress * 50}%`)
+    ? `${25 + progress * 50}%`
     : (index <= 0 ? 0 : `calc(${progress * 100}% + ${(0.5 - progress) * thumbSize}px)`)
   return (
     <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); if (!next) setShowModels(false) }}>
@@ -194,7 +194,7 @@ export function ReasoningPicker() {
             </div>
             <Button type="button" variant="ghost" size="sm" aria-label="Choose model" className="mb-3 w-full" onClick={() => { setShowModels(true); refreshModelList() }}><span className="min-w-0 truncate">{model.modelId}</span><ChevronDown /></Button>
             <div className="relative flex h-6 items-center rounded-full bg-muted" style={{ paddingInline: (thumbSize - 4) / 2 }}>
-              <div className="pointer-events-none absolute inset-y-0 left-0 rounded-l-full bg-brand" style={{ width: fillWidth }} />
+              <div data-slot="reasoning-slider-fill" className="pointer-events-none absolute inset-y-0 left-0 rounded-l-full bg-brand" style={{ width: fillWidth }} />
               <div className={cn('pointer-events-none flex justify-between', threeLevels ? 'absolute inset-x-1/4 -mx-0.5' : 'relative w-full')}>{config.efforts.map((effort) => <span key={effort} className="size-1 rounded-full bg-foreground/30" />)}</div>
               <input type="range" min={0} max={config.efforts.length - 1} step={1} value={Math.max(0, index)} aria-label="Reasoning effort" aria-valuetext={value ? effortLabel(value) : 'Provider default'} onChange={(e) => setEffort(config.efforts[Number(e.target.value)])} style={threeLevels ? { left: `calc(25% - ${thumbSize / 2}px)`, width: `calc(50% + ${thumbSize}px)` } : undefined} className="absolute inset-x-0 top-1/2 z-10 h-7 w-full -translate-y-1/2 cursor-pointer appearance-none rounded-full bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-slider-thumb]:size-7 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow" />
             </div>
@@ -351,9 +351,7 @@ export function Welcome() {
   const project = projects.find((p) => p.id === projectId)
   return (
     <div className="mb-8 flex flex-col items-center gap-5 text-center">
-      <span className="grid size-12 place-items-center rounded-2xl border bg-muted/60 shadow-inner">
-        {mode === 'agent' ? <Bot className="size-5 text-muted-foreground" /> : <SquareTerminal className="size-5 text-muted-foreground" />}
-      </span>
+      <img src="./app-logo.png" alt="BuildX" className="size-20 rounded-2xl object-contain opacity-80" draggable={false} />
       <h1 className="text-xl font-medium tracking-tight text-balance">
         {project ? (
           <>

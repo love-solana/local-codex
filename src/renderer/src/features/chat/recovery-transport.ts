@@ -1,4 +1,4 @@
-import { abortable, classifyChatError, finishFailure, type ChatFailure, type RecoveryState } from '@shared/chat-errors'
+import { abortable, recoveryDelay, recoveryWait, classifyChatError, finishFailure, type ChatFailure, type RecoveryState } from '@shared/chat-errors'
 
 interface RecoveryOptions {
   fetch?: typeof fetch
@@ -12,7 +12,7 @@ interface RecoveryOptions {
   retryDelays?: number[]
 }
 
-/** One POST per user action. Reconnect health checks, never replay side effects. */
+/** Reconnect to the same request and byte offset; never rerun completed tools. */
 export function createRecoveryFetch(agentUrl: string, token: string, options: RecoveryOptions): typeof fetch {
   const request = options.fetch ?? fetch
   return async (input, init) => {
@@ -21,7 +21,7 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
     const messageId = body.messages?.findLast((message: { role: string }) => message.role === 'user')?.id ?? body.id
     const requestId = body.requestId
     if (!messageId || !requestId) throw new Error('Chat request is missing its message or request identifier.')
-    const maxRetries = body.metadata?.custom?.manualRetry === true ? 0 : 5
+    const maxRetries = -1
     const lifetime = new AbortController()
     const signal = init.signal ? AbortSignal.any([init.signal, lifetime.signal]) : lifetime.signal
     let state: RecoveryState = { phase: 'connecting', attempt: 0, maxRetries, requestId }
@@ -31,6 +31,22 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
     let terminalFailure: ChatFailure | undefined
     let partial = false
     let submitted = false
+    let reconnecting = false
+    let stopSent = false
+    const stopRequest = () => {
+      if (stopSent) return
+      stopSent = true
+      // If the local connection is down, deliver Stop as soon as it returns.
+      void (async () => {
+        for (let count = 0; ; count++) {
+          try {
+            const response = await request(`${agentUrl}/api/chat/requests/${encodeURIComponent(requestId)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) })
+            if (response.ok || !classifyChatError({ status: response.status }).retryable) return
+          } catch { /* Preserve the cancellation intent while disconnected. */ }
+          await recoveryWait(options.retryDelays?.[count] ?? recoveryDelay(count))
+        }
+      })()
+    }
     const put = (next: RecoveryState) => {
       if (stopped || ['complete', 'failed', 'cancelled'].includes(state.phase)) return
       state = { ...next, requestId }
@@ -40,12 +56,13 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
     const fail = (error: unknown) => {
       terminalFailure ??= classifyChatError(error)
       put({ phase: 'failed', attempt: state.attempt, maxRetries, failure: terminalFailure, partial })
+      if (submitted) stopRequest()
       lifetime.abort(new Error(JSON.stringify(terminalFailure)))
     }
     const aborted = () => {
-      if (init.signal?.aborted) put({ phase: 'cancelled', attempt: state.attempt, maxRetries, partial })
+      if (init.signal?.aborted) { put({ phase: 'cancelled', attempt: state.attempt, maxRetries, partial }); if (submitted) stopRequest() }
     }
-    const deadline = setTimeout(() => fail(new DOMException('The agent run exceeded its maximum duration of 60 minutes.', 'TimeoutError')), options.runTimeoutMs ?? 60 * 60_000)
+    const deadline = options.runTimeoutMs === undefined ? undefined : setTimeout(() => fail(new DOMException('The agent run exceeded its configured duration.', 'TimeoutError')), options.runTimeoutMs)
     signal.addEventListener('abort', aborted, { once: true })
     const finalFailure = async (error: unknown) => {
       // A broken HTTP stream can hide the original provider/workflow exception.
@@ -77,7 +94,7 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
             }
             else if (saved.phase === 'cancelled') fail(new Error('The agent run was cancelled before a final response.'))
             // Only the actual response stream may confirm completion.
-            else if (saved.phase !== 'complete') put(saved)
+            else if (saved.phase !== 'complete' && !reconnecting) put(saved)
           }
         }
       } catch { /* A healthy output stream can outlive an unavailable status endpoint. */ }
@@ -96,18 +113,47 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
         } catch (error) {
           if (signal.aborted) throw signal.reason
           const failure = classifyChatError(error)
-          if (count >= maxRetries || !failure.retryable) throw error
-          put({ phase: 'retrying', attempt: count + 1, maxRetries, failure })
-          await abortable(new Promise((resolve) => setTimeout(resolve, options.retryDelays?.[count] ?? Math.min(1000 * 2 ** count, 10000))), signal)
+          if (!failure.retryable) throw error
+          const wait = options.retryDelays?.[count] ?? recoveryDelay(count)
+          put({ phase: 'retrying', attempt: count + 1, maxRetries, failure, retryAt: Date.now() + wait })
+          await recoveryWait(wait, signal)
         }
       }
       void poll()
-      const headersDeadline = new AbortController()
-      const headerTimer = setTimeout(() => headersDeadline.abort(new DOMException('Agent did not send response headers within the timeout.', 'TimeoutError')), options.headerTimeoutMs ?? 60 * 60_000)
-      const headerSignal = AbortSignal.any([signal, headersDeadline.signal])
-      let response: Response
-      try { submitted = true; response = await abortable(request(input, { ...init, signal: headerSignal }), headerSignal) }
-      finally { clearTimeout(headerTimer) }
+      let connectionAttempt = 0
+      const waitToReconnect = async (error: unknown) => {
+        if (signal.aborted) throw signal.reason
+        const failure = classifyChatError(error)
+        if (!failure.retryable) throw error
+        reconnecting = true
+        const wait = options.retryDelays?.[connectionAttempt] ?? recoveryDelay(connectionAttempt)
+        put({ phase: 'retrying', attempt: ++connectionAttempt, maxRetries, failure, retryAt: Date.now() + wait })
+        await recoveryWait(wait, signal)
+      }
+      const openResponse = async (resume: boolean, offset = 0): Promise<Response> => {
+        for (;;) {
+          const headersDeadline = new AbortController()
+          const headerTimer = setTimeout(() => headersDeadline.abort(new DOMException('Agent did not send response headers within the timeout.', 'TimeoutError')), options.headerTimeoutMs ?? 30_000)
+          try {
+            const headerSignal = AbortSignal.any([signal, headersDeadline.signal])
+            const response = await abortable(resume
+              ? request(`${agentUrl}/api/chat/requests/${encodeURIComponent(requestId)}/stream?offset=${offset}`, { headers: { Authorization: `Bearer ${token}` }, signal: headerSignal })
+              : request(input, { ...init, signal: headerSignal }), headerSignal)
+            if (resume && response.status === 404) {
+              // After receiving any bytes, a missing session means the service restarted.
+              // Do not submit that turn again and repeat its completed side effects.
+              if (offset > 0) throw new Error('The local agent restarted and its saved request is unavailable. Continue from the completed work.')
+              resume = false; continue
+            }
+            if (resume && !response.ok) throw Object.assign(new Error(`Connection returned HTTP ${response.status}`), { status: response.status })
+            reconnecting = false
+            return response
+          } catch (error) { await waitToReconnect(error); resume = true }
+          finally { clearTimeout(headerTimer) }
+        }
+      }
+      submitted = true
+      const response = await openResponse(false)
       if (!response.ok) {
         const text = await abortable(response.text(), AbortSignal.any([signal, AbortSignal.timeout(options.headerTimeoutMs ?? 30_000)]))
         let message = text
@@ -115,7 +161,9 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
         throw Object.assign(new Error(typeof message === 'string' ? message : JSON.stringify(message)), { status: response.status })
       }
       if (!response.body) throw new Error('Agent returned an empty response without a finish event.')
-      const reader = response.body.getReader()
+      let reader = response.body.getReader()
+      let received = 0
+      const resumable = response.headers.get('x-chat-resumable') === 'true'
       const decoder = new TextDecoder()
       let pending = ''
       let finished = false
@@ -146,8 +194,22 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
       return new Response(new ReadableStream<Uint8Array>({
         async pull(controller) {
           try {
-            const idle = AbortSignal.any([signal, AbortSignal.timeout(options.idleTimeoutMs ?? 45_000)])
-            const next = await abortable(reader.read(), idle)
+            let next: ReadableStreamReadResult<Uint8Array>
+            for (;;) {
+              const idle = AbortSignal.any([signal, AbortSignal.timeout(options.idleTimeoutMs ?? 45_000)])
+              try {
+                next = await abortable(reader.read(), idle)
+                if (resumable && next.done && !finished) throw new Error('Network connection closed before the response finished.')
+                break
+              } catch (error) {
+                if (!resumable) throw error
+                void reader.cancel().catch(() => {})
+                await waitToReconnect(error)
+                const resumed = await openResponse(true, received)
+                if (!resumed.body) throw new Error('Agent returned an empty response without a finish event.')
+                reader = resumed.body.getReader()
+              }
+            }
             if (next.done) {
               pending += decoder.decode()
               if (pending.trim()) inspect(pending)
@@ -161,6 +223,8 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
             const lines = pending.split('\n')
             pending = lines.pop()!
             for (const line of lines) inspect(line)
+            received += next.value.length
+            connectionAttempt = 0
             controller.enqueue(next.value)
           } catch (error) {
             if (init.signal?.aborted) aborted()
@@ -169,7 +233,7 @@ export function createRecoveryFetch(agentUrl: string, token: string, options: Re
             controller.error(init.signal?.aborted ? signal.reason : new Error(JSON.stringify(terminalFailure)))
           }
         },
-        cancel(reason) { if (init.signal?.aborted) aborted(); else put({ phase: 'cancelled', attempt: state.attempt, maxRetries }); finish(); lifetime.abort(reason); void reader.cancel(reason).catch(() => {}) },
+        cancel(reason) { if (init.signal?.aborted) aborted(); else { put({ phase: 'cancelled', attempt: state.attempt, maxRetries }); stopRequest() } finish(); lifetime.abort(reason); void reader.cancel(reason).catch(() => {}) },
       }), { status: response.status, statusText: response.statusText, headers: response.headers })
     } catch (error) {
       if (init.signal?.aborted) aborted()

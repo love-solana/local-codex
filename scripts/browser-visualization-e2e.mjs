@@ -107,6 +107,12 @@ try {
   }, tabId)
   await writeFile(path.join(output, 'live-browser.png'), Buffer.from(nativeImage, 'base64'))
   await page.screenshot({ path: path.join(output, 'workspace.png') })
+  const captured = await action('screenshot', { tabId })
+  assert.equal(captured.tabId, tabId)
+  assert.equal(captured.mediaType, 'image/jpeg')
+  assert.equal(captured.url, url + '/visual-fixture')
+  assert.ok(Buffer.from(captured.data, 'base64').length > 1000)
+  await writeFile(path.join(output, 'browser-tool-screenshot.jpg'), Buffer.from(captured.data, 'base64'))
 
   await assert.rejects(action('click', { tabId, ref: 'missing' }), /gone/)
   assert.equal((await state()).tabs.find(tab => tab.id === tabId).activity.phase, 'failed')

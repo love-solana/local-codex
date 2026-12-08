@@ -42,7 +42,7 @@ const server = await createServer({ configFile: false, root, cacheDir: path.join
           const list = messages.get(row.id) ?? []
           const id = thread[2] ?? body.id
           const index = list.findIndex((m) => m.id === id)
-          const message = { ...body, id }
+          const message = { ...body, id, created_at: list[index]?.created_at ?? '2026-11-30T09:15:00.000Z' }
           if (index < 0) list.push(message); else list[index] = { ...list[index], ...message }
           messages.set(row.id, list)
           row.updated_at = new Date().toISOString()
@@ -86,6 +86,12 @@ try {
   const sidebarRows = page.locator('aside [data-thread-id]')
   assert.deepEqual(await sidebarRows.evaluateAll((elements) => elements.map((e) => e.dataset.threadId)), ['recent', 'older'])
   const main = page.locator('main')
+  const direction = main.getByRole('button', { name: 'Right-to-left messages', exact: true })
+  assert.equal(await direction.getAttribute('aria-pressed'), 'false')
+  const beforeToggle = requests.length
+  await direction.click()
+  assert.equal(await direction.getAttribute('aria-pressed'), 'true')
+  assert.equal(requests.length, beforeToggle, 'Changing direction must not request model output')
   await main.getByRole('button', { name: 'No project', exact: true }).click()
   await page.getByRole('menuitem', { name: 'GPU project', exact: true }).click()
   const composer = page.getByPlaceholder('Ask anything, or tell the agent what to do')
@@ -95,6 +101,8 @@ try {
   assert.equal(requests.at(-1).projectId, 'gpu')
   assert.equal(rows.at(-1).project_id, 'gpu')
   const projectChat = rows.at(-1).id
+  assert.equal(await main.locator('.aui-thread-root').getAttribute('data-message-direction'), 'rtl', 'Draft choice survives remote chat initialization')
+  assert.equal(await main.locator('.aui-user-message-content').first().evaluate((element) => getComputedStyle(element).direction), 'rtl')
   await page.waitForFunction((id) => document.querySelector('aside [data-thread-id]')?.getAttribute('data-thread-id') === id, projectChat)
   assert.equal(await page.locator('[data-slot="reasoning-trigger-icon"]').count(), 0)
   await main.getByRole('button', { name: 'GPU project', exact: true }).waitFor()
@@ -104,11 +112,15 @@ try {
   await main.getByRole('button', { name: 'GPU project', exact: true }).waitFor()
   await page.locator('aside [data-thread-id="older"] [data-thread-link]').click()
   await main.getByRole('button', { name: 'No project', exact: true }).waitFor()
+  assert.equal(await direction.getAttribute('aria-pressed'), 'false', 'Other chats keep their own direction')
   await page.locator(`aside [data-thread-id="${projectChat}"] [data-thread-link]`).click()
   await main.getByRole('button', { name: 'GPU project', exact: true }).waitFor()
+  assert.equal(await direction.getAttribute('aria-pressed'), 'true')
   await page.reload()
   await page.locator(`aside [data-thread-id="${projectChat}"] [data-thread-link]`).click()
   await main.getByRole('button', { name: 'GPU project', exact: true }).waitFor()
+  assert.equal(await direction.getAttribute('aria-pressed'), 'true', 'Direction survives reload')
+  assert.equal(await main.locator('[data-slot="aui_user-message-root"] time').first().getAttribute('datetime'), '2026-11-30T09:15:00.000Z', 'Original send time survives reload')
   assert.equal(await sidebarRows.first().getAttribute('data-thread-id'), projectChat)
   await composer.fill('Continue in this project')
   await composer.press('Enter')
