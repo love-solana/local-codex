@@ -1,5 +1,6 @@
 "use client";
 
+import { BrowserAnnotationMessageText } from '@/features/chat/browser-annotations';
 import { MessageGeneratedFiles } from '@/features/chat/generated-files';
 import { useMessageContextMenu } from '@/features/chat/message-context-menu';
 import { showContextMenu } from '@/lib/context-menu';
@@ -810,7 +811,7 @@ const UserMessage: FC = () => {
       <div className="aui-user-message-content-wrapper relative col-start-2 min-w-0">
         <div className="aui-user-message-content peer bg-muted text-foreground rounded-(--composer-radius) px-4 py-2 wrap-break-word empty:hidden">
           <MessagePrimitive.Parts
-            components={{ File: UserFilePart, Image: UserImagePart }}
+            components={{ Text: BrowserAnnotationMessageText, File: UserFilePart, Image: UserImagePart }}
           />
         </div>
         <div className="aui-user-action-bar-wrapper mt-1 flex items-center justify-end gap-1 peer-empty:hidden" dir="ltr">

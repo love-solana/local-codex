@@ -3,10 +3,16 @@ import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from './button'
+import { useOverlay } from '@/features/workspace/use-overlay'
 
 const Dialog = DialogPrimitive.Root
 const DialogTrigger = DialogPrimitive.Trigger
 const DialogClose = DialogPrimitive.Close
+
+function NativeOverlayGuard() {
+  useOverlay(true)
+  return null
+}
 
 function DialogContent({ children, className }: { children: ReactNode; className?: string }) {
   return (
@@ -19,6 +25,7 @@ function DialogContent({ children, className }: { children: ReactNode; className
           className
         )}
       >
+        <NativeOverlayGuard />
         {children}
         <DialogPrimitive.Close
           render={<Button variant="ghost" size="icon-sm" className="absolute top-3 right-3" aria-label="Close" />}

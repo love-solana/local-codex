@@ -1,3 +1,5 @@
+import { POINT_INSPECTION } from './point-inspection'
+import type { BrowserPointTarget } from '@shared/browser-annotations'
 import { randomUUID } from 'node:crypto'
 import { BrowserWindow, WebContentsView, session, type Session, type WebContents } from 'electron'
 import { IPC, type BrowserAgentActivity, type BrowserState, type BrowserTabState, type Fingerprint, type Viewport } from '@shared/ipc'
@@ -158,6 +160,12 @@ export class BrowserManager {
     if (!tab || this.attachedId !== id) return null
     const image = await tab.view.webContents.capturePage()
     return image.isEmpty() ? null : image.toDataURL()
+  }
+
+  async inspectPoint(id: string, x: number, y: number, expectedUrl: string): Promise<BrowserPointTarget | null> {
+    const wc = this.contents(id)
+    if (!wc || wc.getURL() !== expectedUrl || !Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > 1 || y > 1) return null
+    return wc.executeJavaScriptInIsolatedWorld(1998, [{ code: `(${POINT_INSPECTION})(${JSON.stringify({ x, y })})` }])
   }
 
   async fingerprint(id: string): Promise<Fingerprint | null> {

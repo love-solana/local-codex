@@ -15,6 +15,7 @@ export const IPC = {
     proceedCertificate: 'browser:proceed-certificate',
     setViewport: 'browser:set-viewport',
     capture: 'browser:capture',
+    inspectPoint: 'browser:inspect-point',
     openDevTools: 'browser:open-devtools',
     fingerprint: 'browser:fingerprint',
     state: 'browser:state'
@@ -104,6 +105,7 @@ export interface Viewport {
 }
 
 export type Shortcut =
+  | 'point-at-items'
   | 'focus-address'
   | 'new-tab'
   | 'close-tab'

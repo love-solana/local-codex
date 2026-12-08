@@ -1,3 +1,4 @@
+import { PxpOverlay } from './pxp-overlay'
 import { useLayoutEffect, useRef } from 'react'
 import { useWorkspace } from '@/features/workspace/store'
 
@@ -42,6 +43,7 @@ export function BrowserViewport() {
 
   return (
     <div ref={ref} className="relative min-h-0 flex-1 overflow-hidden bg-panel">
+      <PxpOverlay />
       {snapshot && <img src={snapshot} alt="" draggable={false} className="absolute inset-0 size-full object-cover object-left-top" />}
     </div>
   )

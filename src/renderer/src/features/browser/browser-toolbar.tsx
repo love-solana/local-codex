@@ -1,3 +1,4 @@
+import { usePxp } from './pxp-store'
 import { ArrowLeft, ArrowRight, Check, LoaderCircle, MousePointer2, RotateCw, TriangleAlert, X } from 'lucide-react'
 import type { BrowserTabState } from '@shared/ipc'
 import { Button } from '@/components/ui/button'
@@ -7,6 +8,9 @@ import { BrowserMenu } from './browser-menu'
 
 export function BrowserToolbar({ tab }: { tab: BrowserTabState }) {
   const api = window.desktop.browser
+  const picking = usePxp((s) => s.picking?.tabId === tab.id)
+  const busy = usePxp((s) => s.busy)
+  const error = usePxp((s) => s.error)
 
   return (
     <div className="relative flex h-11 shrink-0 items-center gap-1 border-b px-2">
@@ -34,6 +38,10 @@ export function BrowserToolbar({ tab }: { tab: BrowserTabState }) {
         </Hint>
       )}
 
+      <Hint label="Point at items to ask about or change" shortcut="Ctrl Shift .">
+        <Button aria-label="Point at items to ask about or change" aria-pressed={picking} variant="ghost" size="icon-sm" disabled={!tab.url || tab.loading || Boolean(tab.certificateError || tab.loadFailure) || busy} className={picking ? 'bg-blue-500/15 text-blue-400' : ''} onClick={() => { void usePxp.getState().start(tab.id, tab.url) }}><MousePointer2 /></Button>
+      </Hint>
+      {error && !picking && <span role="alert" title={error} className="max-w-32 truncate text-xs text-destructive">{error}</span>}
       <div className="mx-1 flex min-w-0 flex-1">
         <AddressBar tab={tab} />
       </div>

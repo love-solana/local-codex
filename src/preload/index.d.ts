@@ -28,6 +28,7 @@ export interface DesktopApi {
     reload(id: string): Promise<void>
     stop(id: string): Promise<void>
     openDevTools(id: string): Promise<void>
+    inspectPoint(id: string, x: number, y: number, url: string): Promise<import('../shared/browser-annotations').BrowserPointTarget | null>
     capture(id: string): Promise<string | null>
     fingerprint(id: string): Promise<Fingerprint | null>
     setViewport(viewport: Viewport): Promise<void>

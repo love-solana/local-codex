@@ -1,3 +1,4 @@
+import { BrowserAnnotationDrafts } from './browser-annotations'
 import { ComposerMenu } from './composer-menu'
 import { useState, type ComponentType } from 'react'
 import { Popover } from '@base-ui/react/popover'
@@ -336,11 +337,14 @@ function ServicesIndicator() {
 
 export function ComposerHeader() {
   return (
+    <>
+    <BrowserAnnotationDrafts />
     <div className="flex items-center gap-1 px-1 pb-1.5">
       <ProjectChip />
       <Chip icon={Laptop}>Local</Chip>
       <ServicesIndicator />
     </div>
+    </>
   )
 }
 

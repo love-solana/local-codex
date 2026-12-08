@@ -44,6 +44,7 @@ const api = {
     reload: (id: string): Promise<void> => ipcRenderer.invoke(IPC.browser.reload, id),
     stop: (id: string): Promise<void> => ipcRenderer.invoke(IPC.browser.stop, id),
     openDevTools: (id: string): Promise<void> => ipcRenderer.invoke(IPC.browser.openDevTools, id),
+    inspectPoint: (id: string, x: number, y: number, url: string): Promise<import('../shared/browser-annotations').BrowserPointTarget | null> => ipcRenderer.invoke(IPC.browser.inspectPoint, id, x, y, url),
     capture: (id: string): Promise<string | null> => ipcRenderer.invoke(IPC.browser.capture, id),
     fingerprint: (id: string): Promise<Fingerprint | null> =>
       ipcRenderer.invoke(IPC.browser.fingerprint, id),

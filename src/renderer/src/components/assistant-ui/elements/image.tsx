@@ -8,6 +8,7 @@ import {
   useRef,
   type PropsWithChildren,
 } from "react";
+import { useOverlay } from '@/features/workspace/use-overlay';
 import { createPortal } from "react-dom";
 import { cva, type VariantProps } from "class-variance-authority";
 import {
@@ -396,6 +397,7 @@ type ImageZoomProps = PropsWithChildren<{
 
 function ImageZoom({ src, alt = "Image preview", children }: ImageZoomProps) {
   const [isOpen, setIsOpen] = useState(false);
+  useOverlay(isOpen);
   const triggerRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);

@@ -4,6 +4,7 @@ import { IPC, type Shortcut } from '@shared/ipc'
 function match(input: Input): Shortcut | null {
   const ctrl = input.control || input.meta
   const key = input.key.toLowerCase()
+  if (ctrl && input.shift && (input.code === 'Period' || key === '.' || key === '>')) return 'point-at-items'
   if (ctrl && !input.shift && key === 'l') return 'focus-address'
   if (ctrl && !input.shift && key === 't') return 'new-tab'
   if (ctrl && !input.shift && key === 'n') return 'new-chat'

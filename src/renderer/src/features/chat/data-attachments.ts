@@ -1,4 +1,5 @@
 import type { AttachmentAdapter } from '@assistant-ui/react'
+import { annotationForFile, annotationContext } from '@shared/browser-annotations'
 import { isDataFile } from '@shared/data-files'
 import { useServices } from '@/lib/services'
 
@@ -20,7 +21,7 @@ export function dataAttachmentAdapter(initialize: () => Promise<{ remoteId: stri
   return {
     accept: '*',
     async add({ file }) {
-      return { id: crypto.randomUUID(), type: file.type.startsWith('image/') ? 'image' : 'file', name: file.name,
+      return { id: crypto.randomUUID(), type: file.type.startsWith('image/') ? 'image' : 'file', name: annotationForFile(file.name) ? `Browser comment ${annotationForFile(file.name)!.number}.png` : file.name,
         contentType: file.type || 'application/octet-stream', file, content: [], status: { type: 'requires-action', reason: 'composer-send' } }
     },
     async send(attachment, options) {
@@ -38,7 +39,8 @@ export function dataAttachmentAdapter(initialize: () => Promise<{ remoteId: stri
       } else {
         url = await dataUrl(attachment.file, options?.signal)
       }
-      return { ...attachment, status: { type: 'complete' }, content: [{ type: 'file', mimeType: attachment.contentType ?? 'application/octet-stream', filename: attachment.name, data: url }] }
+      const annotation = annotationForFile(attachment.file.name)
+      return { ...attachment, status: { type: 'complete' }, content: [...(annotation ? [{ type: 'text' as const, text: annotationContext(annotation) }] : []), { type: 'file', mimeType: attachment.contentType ?? 'application/octet-stream', filename: attachment.name, data: url }] }
     },
     async remove() {}
   }

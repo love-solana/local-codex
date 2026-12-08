@@ -1,3 +1,4 @@
+import { BrowserAnnotationBridge } from './browser-annotations'
 import { EMPTY_MCP_SELECTION, useMcpSelection } from './mcp-store'
 import { useMessageDirection } from './message-direction'
 import { useStoredMessageTimes } from './message-time'
@@ -214,5 +215,5 @@ export function ChatRuntimeProvider({ agentUrl, token, children }: { agentUrl: s
     adapter: threadListAdapter
   })
 
-  return <AssistantRuntimeProvider runtime={runtime}><ThreadContextSync />{children}</AssistantRuntimeProvider>
+  return <AssistantRuntimeProvider runtime={runtime}><ThreadContextSync /><BrowserAnnotationBridge />{children}</AssistantRuntimeProvider>
 }
