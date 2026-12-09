@@ -33,6 +33,7 @@ const presentations: Record<string, ToolPresentation> = {
   browser_screenshot: { title: 'Screenshot', running: 'Taking screenshot', complete: 'Screenshot captured', icon: Camera },
   browser_evaluate: { title: 'Page script', running: 'Running page script', complete: 'Page script finished', icon: Braces },
   web_fetch: { title: 'Web content', running: 'Fetching web content', complete: 'Web content fetched', icon: Globe },
+  http_request: { title: 'Website connection', running: 'Contacting website', complete: 'Website contacted', icon: Globe },
   list_files: { title: 'Project files', running: 'Checking project files', complete: 'Project files checked', icon: FolderSearch },
   read_file: { title: 'File reading', running: 'Reading file', complete: 'File read', icon: FileText },
   search_files: { title: 'File search', running: 'Searching files', complete: 'Files searched', icon: FileSearch },
@@ -55,8 +56,8 @@ export function isMcpTool(name: string): boolean {
 
 export function getToolPresentation(toolName: string, args: Record<string, unknown> = {}): ToolPresentation {
   if (isMcpTool(toolName)) {
-    const title = toolName === 'discover_mcp_tools' ? 'Discover MCP tools'
-      : toolName === 'call_mcp_tool' ? (typeof args.name === 'string' && args.name ? readableToolName(args.name) : 'Call MCP tool')
+    const title = toolName === 'discover_mcp_tools' ? 'Find app actions'
+      : toolName === 'call_mcp_tool' ? (typeof args.name === 'string' && args.name ? readableToolName(args.name) : 'Use app action')
         : readableToolName(toolName.slice(toolName.indexOf('__') + 2))
     return { title, running: title, complete: title, icon: McpConnectionIcon }
   }

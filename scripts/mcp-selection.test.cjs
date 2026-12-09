@@ -33,7 +33,7 @@ test('preload connects only selected enabled servers and honors empty selection'
   const servers = [{ id: 'a', name: 'Alpha', enabled: true, transport: 'http', url: 'https://alpha.test' }, { id: 'b', name: 'Beta', enabled: true, transport: 'http', url: 'https://beta.test' }, { id: 'c', name: 'Off', enabled: false }]
   const mcp = load('agent/src/lib/mcp.ts', {
     '@ai-sdk/mcp': { createMCPClient: async ({ transport }) => { opened.push(transport.url); return { tools: async () => ({ search: {} }), listTools: async () => ({ tools: [{ name: 'search', inputSchema: { type: 'object' } }] }) } } },
-    '@ai-sdk/mcp/mcp-stdio': {}, './backend': { listMcpServers: async () => servers }
+    './mcp-stdio': {}, './backend': { listMcpServers: async () => servers }
   })
   assert.deepEqual((await mcp.mcpToolSet([])).tools, {})
   assert.deepEqual(opened, [])

@@ -7,7 +7,7 @@
 const HELPERS = String.raw`
 const __ebb = (window.__ebb ??= {
   refs: new Map(),
-  clean(s, len = 80) { return (s || '').replace(/\s+/g, ' ').trim().slice(0, len) },
+  clean(s, len = 80) { const value = (s || '').replace(/\s+/g, ' ').trim(); return value.length > len ? value.slice(0, len) + '…' : value },
   center(el) {
     const r = el.getBoundingClientRect()
     let x = r.left + r.width / 2, y = r.top + r.height / 2
@@ -27,14 +27,126 @@ const __ebb = (window.__ebb ??= {
 })
 `
 
-export function snapshotScript(max: number): string {
-  return String.raw`(() => {
+
+/** Shared by paged DOM snapshots and text reads; captures stay stable across pages. */
+const READING_HELPERS = String.raw`
 ${HELPERS}
+__ebb.readings ??= new Map()
+__ebb.readSequence ??= 0
+__ebb.nextRef ??= 0
+__ebb.domVersion ??= 0
+if (!__ebb.readObserver) {
+  __ebb.readObserver = new MutationObserver(records => {
+    if (records.some(r => {
+      if ((r.target.nodeType === 1 ? r.target : r.target.parentElement)?.closest('ebb-agent-visual')) return false
+      if (r.type === 'childList' && [...r.addedNodes, ...r.removedNodes].every(node => node.nodeType === 1 && node.tagName === 'EBB-AGENT-VISUAL')) return false
+      return true
+    })) __ebb.domVersion++
+  })
+  __ebb.readObserver.observe(document, { subtree: true, childList: true, characterData: true, attributes: true })
+}
+const hiddenTag = el => ['SCRIPT','STYLE','NOSCRIPT','TEMPLATE','HEAD','SVG','EBB-AGENT-VISUAL'].includes(el.tagName?.toUpperCase())
+const rendered = el => {
+  const style = el.ownerDocument.defaultView.getComputedStyle(el)
+  return style.display !== 'none' && style.visibility !== 'hidden' && style.visibility !== 'collapse' && Number(style.opacity) > .05
+}
+const clipOf = el => {
+  const doc = el.ownerDocument, view = doc.defaultView
+  let clip = { left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight }
+  const positioned = style => ['fixed', 'absolute'].includes(style.position) ? style.position : null
+  let escape = positioned(view.getComputedStyle(el))
+  for (let parent = el.parentElement || el.getRootNode()?.host; parent; parent = parent.parentElement || parent.getRootNode()?.host) {
+    const style = view.getComputedStyle(parent)
+    // The root's overflow clips at the viewport, not at a possibly zero-height html box.
+    if (parent === doc.documentElement) continue
+    const containingBlock = style.transform !== 'none' || style.perspective !== 'none' || style.filter !== 'none' || /layout|paint|strict|content/.test(style.contain) || /transform|perspective|filter/.test(style.willChange)
+    if (escape) {
+      // Out-of-flow descendants escape intermediate overflow ancestors until
+      // their containing block; fixed overlays commonly escape a locked body.
+      if (!containingBlock && (escape === 'fixed' || style.position === 'static')) continue
+      escape = null
+    }
+    const r = parent.getBoundingClientRect()
+    if (/(auto|scroll|hidden|clip)/.test(style.overflowX)) { clip.left = Math.max(clip.left, r.left); clip.right = Math.min(clip.right, r.right) }
+    if (/(auto|scroll|hidden|clip)/.test(style.overflowY)) { clip.top = Math.max(clip.top, r.top); clip.bottom = Math.min(clip.bottom, r.bottom) }
+    escape = positioned(style)
+  }
+  return clip
+}
+const intersects = (r, clip) => r.bottom > clip.top && r.right > clip.left && r.top < clip.bottom && r.left < clip.right && r.width > 0 && r.height > 0
+const inViewport = el => {
+  if (!intersects(el.getBoundingClientRect(), clipOf(el))) return false
+  const frame = el.ownerDocument.defaultView.frameElement
+  return !frame || inViewport(frame)
+}
+const visibleText = (node, viewport) => {
+  if (!viewport) return node.textContent || ''
+  const el = node.parentElement || node.getRootNode()?.host
+  if (!el) return ''
+  const frame = el.ownerDocument.defaultView.frameElement
+  if (frame && !inViewport(frame)) return ''
+  const clip = clipOf(el), range = el.ownerDocument.createRange()
+  const read = (start, end) => {
+    if (end <= start) return ''
+    range.setStart(node, start); range.setEnd(node, end)
+    const rects = Array.from(range.getClientRects())
+    if (!rects.some(r => intersects(r, clip))) return ''
+    if (end - start <= 1 || rects.every(r => r.top >= clip.top && r.bottom <= clip.bottom && r.left >= clip.left && r.right <= clip.right)) return node.textContent.slice(start, end)
+    const mid = Math.floor((start + end) / 2)
+    return read(start, mid) + read(mid, end)
+  }
+  return read(0, node.textContent.length)
+}
+const newCapture = (kind, data, opts, extra = {}) => {
+  const id = 'r' + Date.now().toString(36) + '-' + (++__ebb.readSequence)
+  const entry = { id, kind, url: location.href, title: document.title, version: __ebb.domVersion, capturedAt: new Date().toISOString(), scope: opts.scope, ref: opts.ref, query: opts.query, ...data, ...extra }
+  __ebb.readings.set(id, entry)
+  while (__ebb.readings.size > 4) __ebb.readings.delete(__ebb.readings.keys().next().value)
+  return entry
+}
+const resolveCapture = (kind, cursor) => {
+  const match = /^(r[\w-]+):(\d+)$/.exec(cursor || '')
+  const entry = match && __ebb.readings.get(match[1])
+  if (!entry || entry.kind !== kind || entry.url !== location.href) throw new Error('Reading cursor expired or belongs to another page. Start a fresh read with the same scope/ref.')
+  return { entry, offset: Number(match[2]) }
+}
+const metadata = (entry, start, end, total, size) => ({
+  captureId: entry.id, capturedAt: entry.capturedAt, title: entry.title, url: entry.url,
+  scope: entry.scope, ref: entry.ref, query: entry.query,
+  start, end, total, hasMore: end < total, stale: entry.version !== __ebb.domVersion,
+  nextCursor: end < total ? entry.id + ':' + end : undefined,
+  previousCursor: start > 0 ? entry.id + ':' + Math.max(0, start - size) : undefined,
+  collectionLimited: Boolean(entry.collectionLimited)
+})
+`
+export interface ReadingOptions {
+  scope?: 'viewport' | 'document'
+  ref?: string
+  cursor?: string
+  position?: 'start' | 'end'
+  offset?: number
+  query?: string
+  occurrence?: 'first' | 'last'
+}
+
+export function snapshotScript(max: number, options: ReadingOptions = {}): string {
+  return String.raw`(() => {
+${READING_HELPERS}
+const opts = ${JSON.stringify(options)}
+opts.scope ??= 'viewport'
 const MAX = ${Math.max(20, Math.min(1500, Math.floor(max)))}
+if (opts.cursor) {
+  const {entry, offset} = resolveCapture('snapshot', opts.cursor)
+  __ebb.refs = entry.refs
+  const end = Math.min(entry.lines.length, offset + MAX)
+  return { ...metadata(entry, offset, end, entry.lines.length, MAX), lines: entry.lines.slice(offset, end) }
+}
+const root = opts.ref ? __ebb.get(opts.ref) : document.body
 __ebb.refs = new Map()
 const refs = __ebb.refs
 const clean = __ebb.clean
-let n = 0
+let visits = 0
+let collectionLimited = false
 const out = []
 const INTERACTIVE = 'a[href],button,input:not([type="hidden"]),textarea,select,summary,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="tab"],[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"],[role="option"],[role="switch"],[role="combobox"],[role="textbox"],[role="searchbox"],[role="slider"],[role="spinbutton"],[contenteditable=""],[contenteditable="true"],[onclick],[tabindex]:not([tabindex="-1"])'
 const LEAF = new Set(['A', 'BUTTON', 'SELECT', 'TEXTAREA', 'INPUT', 'SUMMARY'])
@@ -104,22 +216,25 @@ const describe = (el, inView) => {
 }
 
 const visit = (el, view) => {
-  if (out.length >= MAX || SKIP.has(el.tagName)) return
-  if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: false })) return
+  if (++visits > 100000) { collectionLimited = true; return }
+  if (SKIP.has(el.tagName) || hiddenTag(el) || !rendered(el)) return
+  if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: false }) && el.ownerDocument.defaultView.getComputedStyle(el).display !== 'contents') return
   const tag = el.tagName
-  if (el.matches(INTERACTIVE) && visible(el)) {
-    const ref = 'e' + ++n
+  const inView = inViewport(el)
+  const included = opts.scope === 'document' || inView
+  const scrollable = el.scrollHeight > el.clientHeight + 1 && el.clientHeight > 0 && /auto|scroll/.test(el.ownerDocument.defaultView.getComputedStyle(el).overflowY)
+  const region = scrollable || el.matches('main,article,section,dialog,[role=region],[role=dialog],[role=log],[role=feed],[role=list],[role=table],[role=grid]')
+  if (included && (el.matches(INTERACTIVE) || region) && visible(el)) {
+    const ref = 'e' + ++__ebb.nextRef
     refs.set(ref, el)
-    const r = el.getBoundingClientRect()
-    const inView = r.bottom > 0 && r.right > 0 && r.top < view.innerHeight && r.left < view.innerWidth
-    out.push('[' + ref + '] ' + describe(el, inView))
+    out.push('[' + ref + '] ' + (region && !el.matches(INTERACTIVE) ? 'region ' + JSON.stringify(clean(labelOf(el) || el.querySelector('h1,h2,h3')?.innerText || el.tagName.toLowerCase())) : describe(el, inView)) + (scrollable ? ' scrollTop=' + Math.round(el.scrollTop) + '/' + Math.max(0, el.scrollHeight - el.clientHeight) : ''))
     if (LEAF.has(tag)) return
-  } else if (/^H[1-6]$/.test(tag)) {
+  } else if (included && /^H[1-6]$/.test(tag)) {
     const t = clean(el.innerText, 140)
     if (t) out.push(tag.toLowerCase() + ': ' + t)
-  } else {
+  } else if (included) {
     let own = ''
-    for (const c of el.childNodes) if (c.nodeType === 3) own += c.textContent + ' '
+    for (const c of el.childNodes) if (c.nodeType === 3) own += visibleText(c, opts.scope === 'viewport') + ' '
     own = clean(own, 200)
     if (own.length > 1 && !/^H[1-6]$/.test(el.parentElement?.tagName || '')) out.push('text: ' + own)
   }
@@ -136,15 +251,12 @@ const visit = (el, view) => {
   for (const c of el.children) visit(c, view)
 }
 
-if (document.body) visit(document.body, window)
-const truncated = out.length >= MAX
-return {
-  title: document.title,
-  url: location.href,
-  scroll: { y: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight },
-  lines: out,
-  truncated
-}
+if (root) visit(root, root.ownerDocument.defaultView)
+const lines = opts.query ? out.filter(line => line.toLocaleLowerCase().includes(opts.query.toLocaleLowerCase())) : out
+const entry = newCapture('snapshot', { lines, refs }, opts, { collectionLimited })
+const start = opts.position === 'end' ? Math.max(0, lines.length - MAX) : Math.min(lines.length, Math.max(0, Math.floor(opts.offset || 0)))
+const end = Math.min(lines.length, start + MAX)
+return { ...metadata(entry, start, end, lines.length, MAX), lines: lines.slice(start, end) }
 })()`
 }
 
@@ -214,9 +326,88 @@ export function hasTextScript(text: string): string {
   return `(document.body?.innerText || '').toLowerCase().includes(${JSON.stringify(text.toLowerCase())})`
 }
 
-export function pageTextScript(maxChars: number): string {
-  return `(() => {
-  const text = (document.body?.innerText || '').replace(/\\n{3,}/g, '\\n\\n').trim()
-  return { title: document.title, url: location.href, text: text.slice(0, ${Math.floor(maxChars)}), length: text.length }
+export function pageTextScript(maxChars: number, options: ReadingOptions = {}): string {
+  return String.raw`(() => {
+${READING_HELPERS}
+const opts = ${JSON.stringify(options)}
+opts.scope ??= 'document'
+const size = ${Math.max(500, Math.min(100000, Math.floor(maxChars)))}
+let entry, start = Math.max(0, Math.floor(opts.offset || 0)), matchCount
+if (opts.cursor) {
+  const saved = resolveCapture('text', opts.cursor)
+  entry = saved.entry; start = saved.offset
+} else {
+  const root = opts.ref ? __ebb.get(opts.ref) : document.body
+  const chunks = []
+  const BLOCK = /^(DIV|P|LI|TR|TD|TH|H[1-6]|MAIN|SECTION|ARTICLE|BR|PRE|BLOCKQUOTE)$/
+  const visit = el => {
+    if (hiddenTag(el) || !rendered(el)) return
+    if (el.checkVisibility && !el.checkVisibility({ visibilityProperty: false }) && el.ownerDocument.defaultView.getComputedStyle(el).display !== 'contents') return
+    const viewport = opts.scope === 'viewport'
+    const block = BLOCK.test(el.tagName)
+    if (block) chunks.push('\n')
+    for (const node of el.childNodes) {
+      if (node.nodeType === 3) chunks.push(visibleText(node, viewport).replace(/\s+/g, ' '))
+      else if (node.nodeType === 1) visit(node)
+    }
+    if (el.shadowRoot) for (const child of el.shadowRoot.childNodes) { if (child.nodeType === 3) chunks.push(visibleText(child, viewport).replace(/\s+/g, ' ')); else if (child.nodeType === 1) visit(child) }
+    if (el.tagName === 'IFRAME') {
+      try { if (el.contentDocument?.body && (!viewport || inViewport(el))) { chunks.push('\n[Frame: ' + el.contentDocument.URL + ']\n'); visit(el.contentDocument.body) } } catch {}
+    }
+    if (block) chunks.push('\n')
+  }
+  if (root) visit(root)
+  const text = chunks.join('').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim()
+  entry = newCapture('text', { text }, opts)
+  if (opts.position === 'end') start = Math.max(0, text.length - size)
+  if (opts.query) {
+    const needle = opts.query.toLocaleLowerCase(), haystack = text.toLocaleLowerCase()
+    let index = haystack.indexOf(needle), chosen = -1
+    matchCount = 0
+    while (index !== -1) { if (chosen === -1 || opts.occurrence === 'last') chosen = index; matchCount++; index = haystack.indexOf(needle, index + Math.max(1, needle.length)) }
+    if (chosen === -1) return { ...metadata(entry, 0, 0, text.length, size), text: '', matchCount: 0, nextCursor: undefined, previousCursor: undefined }
+    start = Math.max(0, chosen - Math.floor(size / 4))
+  }
+}
+start = Math.min(start, entry.text.length)
+const end = Math.min(entry.text.length, start + size)
+return { ...metadata(entry, start, end, entry.text.length, size), text: entry.text.slice(start, end), matchCount }
+})()`
+}
+
+export function scrollMetricsScript(): string {
+  return String.raw`(() => {
+${HELPERS}
+const regions = [{ key: 'document', ref: null, scrollTop: Math.round(scrollY), maxScrollTop: Math.max(0, document.documentElement.scrollHeight - innerHeight) }]
+__ebb.scrollIds ??= new WeakMap()
+__ebb.nextScrollId ??= 0
+const visit = root => {
+  for (const el of root.querySelectorAll('*')) {
+    if (el.closest('ebb-agent-visual')) continue
+    if (el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(el.ownerDocument.defaultView.getComputedStyle(el).overflowY)) {
+      if (!__ebb.scrollIds.has(el)) __ebb.scrollIds.set(el, 'scroll-' + ++__ebb.nextScrollId)
+      const ref = Array.from(__ebb.refs).find(([, node]) => node === el)?.[0] || null
+      regions.push({ key: __ebb.scrollIds.get(el), ref, scrollTop: Math.round(el.scrollTop), maxScrollTop: el.scrollHeight - el.clientHeight })
+    }
+    if (el.shadowRoot) visit(el.shadowRoot)
+    if (el.tagName === 'IFRAME') { try { if (el.contentDocument) visit(el.contentDocument) } catch {} }
+  }
+}
+visit(document)
+return regions
+})()`
+}
+
+export function scrollContainerScript(ref: string | undefined, direction: string, amount: number, position?: string): string {
+  return String.raw`(() => {
+${HELPERS}
+const el = ${ref ? `__ebb.get(${JSON.stringify(ref)})` : 'document.scrollingElement'}
+if (!el) throw new Error('No scroll container is available.')
+const height = el === document.scrollingElement ? innerHeight : el.clientHeight
+const delta = ${direction === 'up' ? -1 : 1} * height * .85 * ${Number.isFinite(amount) ? Math.max(0, Math.min(amount, 100)) : 1}
+if (${JSON.stringify(position)} === 'end') el.scrollTo({ top: el.scrollHeight, behavior: 'instant' })
+else if (${JSON.stringify(position)} === 'start') el.scrollTo({ top: 0, behavior: 'instant' })
+else el.scrollBy({ top: delta, behavior: 'instant' })
+return true
 })()`
 }

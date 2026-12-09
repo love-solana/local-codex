@@ -95,6 +95,7 @@ fn err_text(err: ApiError) -> String {
 }
 
 struct JobSpec {
+    origin_thread_id: Option<String>,
     name: String,
     kind: String,
     payload: Value,
@@ -106,11 +107,11 @@ pub fn trigger(state: Arc<AppState>, job_id: &str, trigger: &str) -> Result<Valu
     let run_id = new_id();
     let (spec, run) = {
         let db = state.db.lock().unwrap();
-        let (name, kind, payload, schedule, enabled, project_id, timezone): (String, String, String, String, bool, Option<String>, String) = db
+        let (name, kind, payload, schedule, enabled, project_id, timezone, origin_thread_id): (String, String, String, String, bool, Option<String>, String, Option<String>) = db
             .query_row(
-                "SELECT name, kind, payload, schedule, enabled, project_id, timezone FROM jobs WHERE id = ?1",
+                "SELECT name, kind, payload, schedule, enabled, project_id, timezone, origin_thread_id FROM jobs WHERE id = ?1",
                 [job_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? != 0, r.get(5)?, r.get(6)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)? != 0, r.get(5)?, r.get(6)?, r.get(7)?)),
             )?;
         let project_path: Option<String> = match &project_id {
             Some(pid) => db
@@ -121,10 +122,14 @@ pub fn trigger(state: Arc<AppState>, job_id: &str, trigger: &str) -> Result<Valu
         let running: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM job_runs WHERE job_id = ?1 AND status = 'running')", [job_id], |r| r.get(0))?;
         if running { return Err(ApiError::bad_request("This task is already running")); }
         if trigger == "schedule" && !enabled { return Err(ApiError::bad_request("Task is paused")); }
+        let origin_thread_id = match origin_thread_id { Some(v)=>v, None=>{
+            let tid=crate::db::create_schedule_chat(&db,job_id,&name,project_id.as_deref())?;
+            db.execute("UPDATE jobs SET origin_thread_id=?1 WHERE id=?2",params![tid,job_id])?; tid
+        }};
         let started = now();
         db.execute(
-            "INSERT INTO job_runs (id, job_id, status, trigger, started_at) VALUES (?1, ?2, 'running', ?3, ?4)",
-            params![run_id, job_id, trigger, started],
+            "INSERT INTO job_runs (id, job_id, status, trigger, started_at, thread_id) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
+            params![run_id, job_id, trigger, started, origin_thread_id],
         )?;
         if trigger == "schedule" {
             let next = if enabled { next_run(&schedule, &timezone).ok().flatten() } else { None };
@@ -140,6 +145,7 @@ pub fn trigger(state: Arc<AppState>, job_id: &str, trigger: &str) -> Result<Valu
         }
         let run = db.query_row("SELECT * FROM job_runs WHERE id = ?1", [&run_id], run_row)?;
         let spec = JobSpec {
+            origin_thread_id: Some(origin_thread_id),
             name,
             kind,
             payload: serde_json::from_str(&payload).unwrap_or_else(|_| json!({})),
@@ -152,14 +158,14 @@ pub fn trigger(state: Arc<AppState>, job_id: &str, trigger: &str) -> Result<Valu
     let job_id = job_id.to_string();
     tokio::spawn(async move {
         let outcome = execute(&state, &job_id, &run_id, &spec).await;
-        let (status, output, error, thread_id) = match outcome {
-            Ok(o) => (if o.ok { "succeeded" } else { "failed" }, Some(truncate(o.output)), o.error, o.thread_id),
+        let (status, output, error, details) = match outcome {
+            Ok(o) => (if o.ok { "succeeded" } else { "failed" }, Some(truncate(o.output)), o.error, o.details.map(|v| v.to_string())),
             Err(e) => ("failed", None, Some(e.to_string()), None),
         };
         let db = state.db.lock().unwrap();
         let _ = db.execute(
-            "UPDATE job_runs SET status = ?1, output = ?2, error = ?3, thread_id = ?4, finished_at = ?5 WHERE id = ?6",
-            params![status, output, error, thread_id, now(), run_id],
+            "UPDATE job_runs SET status = ?1, output = ?2, error = ?3, details = ?4, finished_at = ?5 WHERE id = ?6",
+            params![status, output, error, details, now(), run_id],
         );
         let _ = db.execute("UPDATE jobs SET last_status = ?1 WHERE id = ?2", params![status, job_id]);
         state.wake.notify_one();
@@ -172,7 +178,7 @@ struct Outcome {
     ok: bool,
     output: String,
     error: Option<String>,
-    thread_id: Option<String>,
+    details: Option<Value>,
 }
 
 fn truncate(mut s: String) -> String {
@@ -195,9 +201,9 @@ async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -
     let payload = &spec.payload;
     let timeout_secs = payload.get("timeout_secs").and_then(Value::as_u64).unwrap_or(300).clamp(1, 1800);
     match spec.kind.as_str() {
-        "agent" | "workflow" => {
+        "agent" | "workflow" | "actions" => {
             let base = state.cfg.agent_url.as_deref().ok_or_else(|| anyhow::anyhow!("Agent service is not configured"))?;
-            let prompt = str_field(payload, "prompt").ok_or_else(|| anyhow::anyhow!("Agent job needs a prompt"))?;
+            let prompt = str_field(payload, "prompt").unwrap_or_default();
             let res = state
                 .http
                 .post(format!("{base}/api/jobs/run"))
@@ -206,7 +212,9 @@ async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -
                 .json(&json!({
                     "timeoutMs": timeout_secs * 1000,
                     "jobId": job_id,
-                    "mode": if spec.kind == "agent" && payload.get("execution").and_then(Value::as_str) == Some("call") { "chat" } else { "agent" },
+                    "mode": if spec.kind == "actions" { "actions" } else { "agent" },
+                    "plan": if spec.kind == "actions" { Some(payload) } else { None },
+                    "originThreadId": spec.origin_thread_id,
                     "runId": run_id,
                     "name": spec.name,
                     "prompt": prompt,
@@ -220,13 +228,13 @@ async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -
             let body: Value = res.json().await.unwrap_or_else(|_| json!({}));
             if !status.is_success() {
                 let msg = body.get("error").and_then(Value::as_str).unwrap_or("Agent run failed");
-                return Ok(Outcome { ok: false, output: String::new(), error: Some(format!("{status}: {msg}")), thread_id: body.get("threadId").and_then(Value::as_str).map(String::from) });
+                return Ok(Outcome { ok: false, output: body.get("text").and_then(Value::as_str).unwrap_or_default().into(), error: Some(format!("{status}: {msg}")), details: body.get("details").cloned() });
             }
             Ok(Outcome {
                 ok: true,
                 output: body.get("text").and_then(Value::as_str).unwrap_or_default().to_string(),
                 error: None,
-                thread_id: body.get("threadId").and_then(Value::as_str).map(String::from),
+                details: body.get("details").cloned(),
             })
         }
         "python" => {
@@ -256,7 +264,7 @@ async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -
                         format!("Exited with code {exit}")
                     }
                 }),
-                thread_id: None,
+                details: None,
             })
         }
         "http" => {
@@ -283,7 +291,7 @@ async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -
                 ok: status.is_success(),
                 output: format!("HTTP {status}\n{text}"),
                 error: (!status.is_success()).then(|| format!("HTTP {status}")),
-                thread_id: None,
+                details: None,
             })
         }
         "shell" => {
@@ -303,7 +311,7 @@ async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -
             cmd.kill_on_drop(true);
             let out = tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output()).await;
             match out {
-                Err(_) => Ok(Outcome { ok: false, output: String::new(), error: Some(format!("Timed out after {timeout_secs}s")), thread_id: None }),
+                Err(_) => Ok(Outcome { ok: false, output: String::new(), error: Some(format!("Timed out after {timeout_secs}s")), details: None }),
                 Ok(out) => {
                     let out = out?;
                     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -312,7 +320,7 @@ async fn execute(state: &AppState, job_id: &str, run_id: &str, spec: &JobSpec) -
                         ok: out.status.success(),
                         output: format!("{stdout}{}{stderr}", if stderr.is_empty() { "" } else { "\n--- stderr ---\n" }),
                         error: (!out.status.success()).then(|| format!("Exited with {}", out.status)),
-                        thread_id: None,
+                        details: None,
                     })
                 }
             }

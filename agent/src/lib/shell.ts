@@ -7,7 +7,8 @@ export function shellInvocation(command: string, shell: ShellResult['shell']) {
   return { executable: 'sh', args: ['-c', command] }
 }
 
-export function runShell(command: string, cwd: string, timeoutSecs: number, shell: ShellResult['shell'] = process.platform === 'win32' ? 'powershell' : 'sh'): Promise<ShellResult> {
+export function runShell(command: string, cwd: string, timeoutSecs: number, shell: ShellResult['shell'] = process.platform === 'win32' ? 'powershell' : 'sh', signal?: AbortSignal): Promise<ShellResult> {
+  signal?.throwIfAborted()
   if (process.platform !== 'win32' && shell !== 'sh') throw new Error(`${shell} is only available on Windows. Use sh on this host.`)
   const { executable, args } = shellInvocation(command, shell)
   return new Promise((resolve) => {
@@ -30,15 +31,19 @@ export function runShell(command: string, cwd: string, timeoutSecs: number, shel
       if (settled) return
       settled = true
       clearTimeout(timer)
+      signal?.removeEventListener('abort', stop)
       resolve({ kind: 'shell', shell, command, cwd, stdout, stderr, exitCode, timedOut, outputTruncated, durationMs: Date.now() - startedAt, ...(error ? { error } : {}) })
     }
-    const timer = setTimeout(() => {
+    const stop = () => {
       timedOut = true
       if (process.platform === 'win32' && child.pid) {
         const killer = spawn('taskkill.exe', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
         killer.on('error', () => { child.kill() })
       } else child.kill('SIGKILL')
-    }, timeoutSecs * 1000)
+    }
+    const timer = setTimeout(stop, timeoutSecs * 1000)
+    signal?.addEventListener('abort', stop, { once: true })
+    if (signal?.aborted) stop()
     child.on('close', (code) => finish(code))
     child.on('error', (err) => finish(null, `Failed to start ${shell}: ${err.message}`))
   })

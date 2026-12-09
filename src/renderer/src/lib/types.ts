@@ -76,9 +76,10 @@ export interface McpStatus {
   error?: string
 }
 
-export type JobKind = 'agent' | 'workflow' | 'python' | 'http' | 'shell'
+export type JobKind = 'agent' | 'workflow' | 'actions' | 'python' | 'http' | 'shell'
 
 export interface Job {
+  origin_thread_id: string | null
   id: string
   name: string
   schedule: string
@@ -93,6 +94,7 @@ export interface Job {
 }
 
 export interface JobRun {
+  details?: { mode?: string; steps?: { id: string; tool: string; status: string; output?: unknown; error?: string }[]; parts?: unknown[]; display?: { format: string; title?: string; value: unknown; totalRows?: number } }
   id: string
   job_id: string
   status: 'running' | 'succeeded' | 'failed'

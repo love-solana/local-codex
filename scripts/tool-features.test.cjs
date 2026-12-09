@@ -42,6 +42,16 @@ const { aggregateChanges, lastTurnChanges } = loadTs('src/shared/review.ts')
 const { recoveringModel, recoveryState } = loadTs('agent/src/lib/model-recovery.ts')
 const { classifyChatError } = loadTs('src/shared/chat-errors.ts')
 
+test('an actions-only deadline cancels a running shell process tree', async () => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 100)
+  try {
+    const result = await runShell(process.platform === 'win32' ? 'Start-Sleep -Seconds 30' : 'sleep 30', journalDirectory, 60, undefined, controller.signal)
+    assert.equal(result.timedOut, true)
+    assert.ok(result.durationMs < 5000)
+  } finally { clearTimeout(timer) }
+})
+
 test('shell is available in chat and agent with a project, and still requires approval', () => {
   for (const mode of ['chat', 'agent']) {
     assert.ok(toolNamesFor(mode, true).includes('run_command'))
@@ -539,4 +549,28 @@ test('Stop intent survives a disconnected cancellation endpoint', async () => {
   await assert.rejects(reading, /User stopped/)
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(stops, 2)
+})
+
+test('browser reading schemas expose targeted tail reads and reject mixed cursor captures', () => {
+  for (const name of ['browser_snapshot', 'browser_read_text']) {
+    assert.equal(TOOL_DEFS[name].inputSchema.parse({ ref: 'e12', position: 'end' }).position, 'end')
+    assert.equal(TOOL_DEFS[name].inputSchema.parse({ cursor: 'capture:500' }).cursor, 'capture:500')
+    assert.throws(() => TOOL_DEFS[name].inputSchema.parse({ cursor: 'capture:500', position: 'end' }))
+  }
+  assert.equal(TOOL_DEFS.browser_read_text.inputSchema.parse({ query: 'Relevant phrase', occurrence: 'last' }).occurrence, 'last')
+  assert.equal(TOOL_DEFS.browser_scroll.inputSchema.parse({ containerRef: 'e12', position: 'end' }).containerRef, 'e12')
+  assert.throws(() => TOOL_DEFS.browser_scroll.inputSchema.parse({ ref: 'e12', containerRef: 'e13' }))
+})
+
+test('completed browser reads report facts without instructing repeated verification', () => {
+  const { formatBrowserReading } = loadTs('src/shared/browser-reading.ts')
+  const page = { title: 'Example', url: 'https://example.test', captureId: 'capture', capturedAt: '2026-01-01T00:00:00Z', scope: 'viewport', start: 0, end: 1, total: 1, hasMore: false, stale: false, lines: ['Current visible information'] }
+  const complete = formatBrowserReading('tab', page, 'snapshot')
+  assert.match(complete, /hasMore: false/)
+  assert.doesNotMatch(complete, /does not prove|latest|Never infer|before answering|read again|Next page:/)
+  const changed = formatBrowserReading('tab', { ...page, stale: true }, 'snapshot')
+  assert.match(changed, /page changed after/)
+  assert.doesNotMatch(changed, /Start a fresh read|before answering/)
+  const partial = formatBrowserReading('tab', { ...page, total: 2, hasMore: true, nextCursor: 'capture:1' }, 'snapshot')
+  assert.match(partial, /Next page: browser_snapshot/)
 })

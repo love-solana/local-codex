@@ -84,6 +84,8 @@ pub fn router(state: Shared) -> Router {
         .route("/jobs/{id}", get(get_job).patch(update_job).delete(delete_job))
         .route("/jobs/{id}/run", post(run_job))
         .route("/jobs/{id}/runs", get(list_job_runs))
+        .route("/jobs/{id}/history", get(job_history))
+        .route("/jobs/{id}/runs/{rid}", get(job_run_detail))
         .route("/runs", get(list_runs))
         .route("/cron/preview", post(preview_cron))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth));
@@ -690,6 +692,29 @@ async fn put_settings(State(s): State<Shared>, Json(patch): Json<Map<String, Val
 
 // ---------- jobs ----------
 fn validate_payload(kind: &str, payload: &Value) -> Result<(), ApiError> {
+    if kind == "actions" {
+        let steps=payload.get("steps").and_then(Value::as_array).filter(|s| !s.is_empty() && s.len()<=100).ok_or_else(|| ApiError::bad_request("Actions need 1–100 saved steps"))?;
+        let mut ids=std::collections::HashSet::new();
+        fn bindings(v: &Value, ids: &std::collections::HashSet<&str>) -> Result<(),ApiError> {
+            if let Some(b)=v.get("$from") {
+                if v.as_object().is_none_or(|o| o.len()!=1) || b.get("step").and_then(Value::as_str).is_none_or(|id| !ids.contains(id)) || b.get("path").is_some_and(|p| p.as_str().is_none_or(|s| !s.is_empty() && !s.starts_with('/'))) { return Err(ApiError::bad_request("Bindings need an earlier step id and a JSON Pointer path")); }
+            } else { match v { Value::Object(o)=>{for v in o.values(){bindings(v,ids)?;}},Value::Array(a)=>{for v in a{bindings(v,ids)?;}},_=>{} } }
+            Ok(())
+        }
+        for step in steps {
+            let id=step["id"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| ApiError::bad_request("Every step needs an id"))?;
+            if id.len()>64 || !id.as_bytes()[0].is_ascii_alphabetic() || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c==b'_' || c==b'-') { return Err(ApiError::bad_request("Step ids must start with a letter and contain up to 64 letters, numbers, underscores or hyphens")); }
+            if ids.contains(id) { return Err(ApiError::bad_request("Step ids must be unique")); }
+            bindings(&step["args"],&ids)?;
+            for key in ["ref","containerRef"] { if step["args"][key].is_string() { return Err(ApiError::bad_request("Saved browser refs expire; use a fresh binding or stable selector")); } }
+            ids.insert(id);
+            if step["tool"].as_str().is_none_or(|s| s.is_empty() || s=="schedule_task") || !step["args"].is_object() { return Err(ApiError::bad_request("Every step needs a tool and args object; nested schedules are not allowed")); }
+        }
+        if !matches!(payload["output"]["format"].as_str(),Some("text"|"json"|"table")) { return Err(ApiError::bad_request("Choose a saved output format: text, json or table")); }
+        if payload["output"].get("source").is_none() { return Err(ApiError::bad_request("Choose a saved result source")); }
+        bindings(&payload["output"]["source"],&ids)?;
+        return Ok(());
+    }
     let field = match kind { "agent" | "workflow" => "prompt", "python" => "code", "shell" => "command", "http" => "url", _ => return Err(ApiError::bad_request("Unknown job kind")) };
     if payload.get(field).and_then(Value::as_str).is_none_or(|v| v.trim().is_empty()) { return Err(ApiError::bad_request(format!("{field} is required"))); }
     Ok(())
@@ -706,6 +731,7 @@ pub fn job_row(r: &Row) -> rusqlite::Result<Value> {
         "payload": json_col(r, "payload")?,
         "enabled": bool_col(r, "enabled")?,
         "project_id": r.get::<_, Option<String>>("project_id")?,
+        "origin_thread_id": r.get::<_, Option<String>>("origin_thread_id")?,
         "last_run_at": r.get::<_, Option<String>>("last_run_at")?,
         "last_status": r.get::<_, Option<String>>("last_status")?,
         "next_run_at": r.get::<_, Option<String>>("next_run_at")?,
@@ -728,10 +754,11 @@ pub fn run_row(r: &Row) -> rusqlite::Result<Value> {
     }))
 }
 
-const JOB_KINDS: &[&str] = &["agent", "workflow", "python", "http", "shell"];
+const JOB_KINDS: &[&str] = &["agent", "workflow", "actions", "python", "http", "shell"];
 
 #[derive(Deserialize)]
 struct JobInput {
+    origin_thread_id: Option<String>,
     name: Option<String>,
     schedule: Option<String>,
     timezone: Option<String>,
@@ -773,9 +800,14 @@ async fn create_job(State(s): State<Shared>, Json(j): Json<JobInput>) -> ApiResu
     let ts = now();
     {
         let db = s.db.lock().unwrap();
+        let project = j.project_id.flatten();
+        let origin = match j.origin_thread_id {
+            Some(tid) => { let exists: bool=db.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id=?1)",[&tid],|r| r.get(0))?; if !exists { return Err(ApiError::bad_request("Origin chat does not exist")); } tid },
+            None => crate::db::create_schedule_chat(&db,&id,&name,project.as_deref())?,
+        };
         db.execute(
-            "INSERT INTO jobs (id, name, schedule, kind, payload, enabled, project_id, next_run_at, created_at, updated_at, timezone, idempotency_key)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)",
+            "INSERT INTO jobs (id, name, schedule, kind, payload, enabled, project_id, next_run_at, created_at, updated_at, timezone, idempotency_key, origin_thread_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11, ?12)",
             params![
                 id,
                 name,
@@ -783,9 +815,9 @@ async fn create_job(State(s): State<Shared>, Json(j): Json<JobInput>) -> ApiResu
                 kind,
                 json_text(&j.payload.unwrap_or_else(|| json!({}))),
                 enabled,
-                j.project_id.flatten(),
+                project,
                 if enabled { next } else { None },
-                ts, timezone, j.idempotency_key
+                ts, timezone, j.idempotency_key, origin
             ],
         )?;
     }
@@ -877,6 +909,65 @@ async fn list_runs(State(s): State<Shared>, Query(q): Query<LimitQuery>) -> ApiR
         [q.limit.unwrap_or(50).clamp(1, 100)],
         run_row,
     )?))
+}
+
+#[derive(Deserialize)]
+struct HistoryQuery { limit: Option<i64>, before: Option<String>, before_id: Option<String> }
+
+async fn job_history(State(s): State<Shared>, Path(id): Path<String>, Query(q): Query<HistoryQuery>) -> ApiResult {
+    let db=s.db.lock().unwrap();
+    let limit=q.limit.unwrap_or(10).clamp(1,50);
+    let mut items=query_all(&db,"SELECT id,job_id,status,trigger,started_at,finished_at,substr(error,1,400) AS error FROM job_runs WHERE job_id=?1 AND (?2 IS NULL OR (started_at,id)<(?2,?3)) ORDER BY started_at DESC,id DESC LIMIT ?4",params![id,q.before,q.before_id.unwrap_or_default(),limit+1],|r| Ok(json!({"id":r.get::<_,String>("id")?,"job_id":r.get::<_,String>("job_id")?,"status":r.get::<_,String>("status")?,"trigger":r.get::<_,String>("trigger")?,"started_at":r.get::<_,String>("started_at")?,"finished_at":r.get::<_,Option<String>>("finished_at")?,"error":r.get::<_,Option<String>>("error")?})))?;
+    let more=items.len()>limit as usize; items.truncate(limit as usize);
+    let cursor=if more { items.last().map(|r| json!({"before":r["started_at"],"before_id":r["id"]})) } else { None };
+    let total:i64=db.query_row("SELECT COUNT(*) FROM job_runs WHERE job_id=?1",[id],|r| r.get(0))?;
+    Ok(Json(json!({"items":items,"nextCursor":cursor,"total":total})))
+}
+
+async fn job_run_detail(State(s): State<Shared>, Path((id,rid)): Path<(String,String)>) -> ApiResult {
+    let db=s.db.lock().unwrap();
+    let mut value=db.query_row("SELECT * FROM job_runs WHERE job_id=?1 AND id=?2",params![id,rid],|r| { let mut v=run_row(r)?; v["details"]=json_col(r,"details")?; Ok(v) })?;
+    // Legacy runs saved their activity in generated chats. Read it on demand too.
+    if value["details"].is_null() {
+        if let Some(tid)=value["thread_id"].as_str() {
+            let parts:Vec<Value>=db.prepare("SELECT content FROM messages WHERE thread_id=?1 ORDER BY created_at")?.query_map([tid],|r| r.get::<_,String>(0))?.filter_map(Result::ok).filter_map(|s| serde_json::from_str::<Value>(&s).ok()).filter(|v| v["role"]=="assistant").flat_map(|v| v["parts"].as_array().cloned().unwrap_or_default()).filter(|p| p["type"]!="tool-schedule_task").collect();
+            if !parts.is_empty(){value["details"]=json!({"mode":"AIAgent","parts":parts});}
+        }
+    }
+    Ok(Json(value))
+}
+
+#[cfg(test)]
+mod schedule_tests {
+    use super::*;
+    #[tokio::test]
+    async fn ten_thousand_runs_have_bounded_stable_pages_and_lazy_details() {
+        let db=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        db.execute("INSERT INTO jobs(id,name,schedule,kind,payload,created_at,updated_at) VALUES('j','Report','* * * * *','http','{}','0','0')",[]).unwrap();
+        { let mut stmt=db.prepare("INSERT INTO job_runs(id,job_id,status,trigger,started_at,output,details) VALUES(?1,'j','succeeded','schedule',?2,?3,'{\"mode\":\"ActionsRunOnly\"}')").unwrap();
+          for i in 0..10_000 { stmt.execute(params![format!("r{i:05}"),format!("{:05}",i/10),"x".repeat(1024)]).unwrap(); }
+        }
+        let state=Arc::new(AppState {db:std::sync::Mutex::new(db),cfg:crate::Config{ui_token:String::new(),internal_token:String::new(),agent_url:None,worker_url:None},http:reqwest::Client::new(),wake:tokio::sync::Notify::new()});
+        let mut q=HistoryQuery{limit:Some(50),before:None,before_id:None}; let mut seen=std::collections::HashSet::new();
+        loop {
+            let result=job_history(State(state.clone()),Path("j".into()),Query(q)).await.ok().unwrap().0;
+            assert!(result.to_string().len()<12_000); assert_eq!(result["total"],10_000);
+            for r in result["items"].as_array().unwrap() { assert!(r.get("output").is_none());assert!(r.get("details").is_none());assert!(seen.insert(r["id"].as_str().unwrap().to_owned())); }
+            if result["nextCursor"].is_null(){break;}
+            q=HistoryQuery{limit:Some(50),before:Some(result["nextCursor"]["before"].as_str().unwrap().into()),before_id:Some(result["nextCursor"]["before_id"].as_str().unwrap().into())};
+        }
+        assert_eq!(seen.len(),10_000);
+        let detail=job_run_detail(State(state),Path(("j".into(),"r09999".into()))).await.ok().unwrap().0;
+        assert_eq!(detail["output"].as_str().unwrap().len(),1024); assert_eq!(detail["details"]["mode"],"ActionsRunOnly");
+    }
+    #[test]
+    fn action_plans_reject_forward_bindings_and_expired_refs() {
+        let base=json!({"steps":[{"id":"a","tool":"http_request","args":{"url":"http://localhost"}}],"output":{"format":"json","source":{"$from":{"step":"a","path":""}}}});
+        assert!(validate_payload("actions",&base).is_ok());
+        let mut invalid=base.clone();invalid["steps"][0]["args"]["url"]=json!({"$from":{"step":"a"}});
+        assert!(validate_payload("actions",&invalid).is_err());
+        invalid=base;invalid["steps"][0]["args"]["ref"]=json!("e20"); assert!(validate_payload("actions",&invalid).is_err());
+    }
 }
 
 #[derive(Deserialize)]

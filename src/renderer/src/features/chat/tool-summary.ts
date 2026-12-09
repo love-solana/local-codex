@@ -60,7 +60,7 @@ export function summarizeToolActivities(parts: readonly ActivityPart[], running:
   if (scripts) labels.push(`${running ? 'Running' : 'Ran'} ${count(scripts, 'Python script')}`)
   if (browser) labels.push(count(browser, 'browser action'))
   if (schedules) labels.push(`${running ? 'Scheduling' : 'Scheduled'} ${count(schedules, 'task')}`)
-  if (mcp) labels.push(`${running ? 'Using' : 'Used'} MCP integration · ${count(mcp, 'step')}`)
+  if (mcp) labels.push(`${running ? 'Using' : 'Used'} connected apps · ${count(mcp, 'step')}`)
   if (other) labels.push(count(other, 'action'))
   return { label: labels.map((label, i) => i ? label.charAt(0).toLowerCase() + label.slice(1) : label).join(', ') || 'Assistant activity', added, removed, failed, cancelled, hasEdits: edits.size > 0, hasCommands: commands > 0, hasMcp: mcp > 0 }
 }

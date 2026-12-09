@@ -86,14 +86,14 @@ try {
   await page.waitForLoadState('networkidle')
   const composer = page.getByPlaceholder('Ask anything, or tell the agent what to do')
   const openMcp = async () => {
-    await page.getByRole('button', { name: 'Add attachments and MCPs' }).click()
-    await page.getByRole('button', { name: 'MCPs', exact: false }).last().click()
+    await page.getByRole('button', { name: 'Add files and apps' }).click()
+    await page.getByRole('button', { name: 'Apps', exact: false }).last().click()
     await page.getByRole('switch', { name: 'Use Documentation in this chat' }).waitFor()
   }
   const imageFile = { name: 'regression.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64') }
   const textFile = { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Attachment regression test') }
   const chooseFiles = async (files) => {
-    await page.getByRole('button', { name: 'Add attachments and MCPs' }).click()
+    await page.getByRole('button', { name: 'Add files and apps' }).click()
     const chooserEvent = page.waitForEvent('filechooser')
     await page.getByRole('button', { name: 'Upload or add files' }).click()
     const chooser = await chooserEvent
@@ -114,15 +114,15 @@ try {
   await openMcp()
   assert.equal(await page.getByRole('switch', { name: 'Use Documentation in this chat' }).getAttribute('aria-checked'), 'false')
   assert.equal(await page.getByRole('switch', { name: 'Use Disabled server in this chat' }).isDisabled(), true)
-  await page.getByRole('textbox', { name: 'Search MCPs' }).fill('docu')
+  await page.getByRole('textbox', { name: 'Search apps' }).fill('docu')
   assert.equal(await page.getByRole('switch').count(), 1)
   await page.getByRole('switch', { name: 'Use Documentation in this chat' }).click()
-  await page.getByRole('textbox', { name: 'Search MCPs' }).fill('nothing-matches')
-  await page.getByText('No MCPs match your search.').waitFor()
-  await page.getByRole('textbox', { name: 'Search MCPs' }).fill('')
-  await page.getByRole('button', { name: /Tool access/ }).click()
-  assert.equal(await page.getByRole('button', { name: /Load tools when needed/ }).getAttribute('aria-pressed'), 'true')
-  await page.getByRole('button', { name: /Tools already loaded/ }).click()
+  await page.getByRole('textbox', { name: 'Search apps' }).fill('nothing-matches')
+  await page.getByText('No apps match your search.').waitFor()
+  await page.getByRole('textbox', { name: 'Search apps' }).fill('')
+  await page.getByRole('button', { name: /App actions/ }).click()
+  assert.equal(await page.getByRole('button', { name: /Find actions when needed/ }).getAttribute('aria-pressed'), 'true')
+  await page.getByRole('button', { name: /Make actions available upfront/ }).click()
   await page.screenshot({ path: path.join(root, 'out/mcp-access.png') })
   await page.keyboard.press('Escape')
   await composer.fill('Use my docs')

@@ -144,7 +144,7 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-slot="tool-group-content"]').hidden)
   assert.equal(await page.locator('[data-slot="tool-group-content"]').evaluate(panel => getComputedStyle(panel).transitionDuration), '0s')
   await page.goto(`http://127.0.0.1:${address.port}/tool-preview?state=mcp`)
-  await page.getByRole('button', { name: /Used MCP integration · 4 steps/ }).click()
+  await page.getByRole('button', { name: /Used connected apps · 4 steps/ }).click()
   const connect = page.getByRole('button', { name: 'Catia connect', exact: true })
   await connect.click()
   const connectDetails = connect.locator('..').locator('[data-slot="generic-tool-details"]')

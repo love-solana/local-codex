@@ -27,7 +27,7 @@ export function ActivityRail() {
     { id: 'history', label: sidebarOpen ? 'Hide chats' : 'Show chats', icon: History, run: () => { setScheduledOpen(false); toggleSidebar() }, active: sidebarOpen && !settingsOpen },
     { id: 'projects', label: 'Projects', icon: FolderGit2, run: () => { setScheduledOpen(false); toggleSidebar(true) } },
     { id: 'automations', label: 'Scheduled', icon: Clock, run: () => setScheduledOpen(!scheduledOpen), active: scheduledOpen },
-    { id: 'mcp', label: 'MCP servers', icon: Plug, run: () => openSettings('mcp'), active: settingsOpen && section === 'mcp' }
+    { id: 'mcp', label: 'Apps', icon: Plug, run: () => openSettings('mcp'), active: settingsOpen && section === 'mcp' }
   ]
 
   return (

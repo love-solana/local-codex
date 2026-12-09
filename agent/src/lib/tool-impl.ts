@@ -6,6 +6,8 @@ import { env } from '../env'
 import { backend } from './backend'
 import type { ToolContext, ToolName } from './tool-defs'
 import { projectChanges } from './project-changes'
+import { actionPlanSchema, validatePlan } from './action-plan'
+import { TOOL_DEFS } from './tool-defs'
 
 const MAX_TEXT = 60_000
 const IGNORED_DIRS = new Set(['node_modules', '.git', 'dist', 'out', 'build', 'target', '.next', '.output', '.venv', '__pycache__', '.workflow-data', '.nitro'])
@@ -21,10 +23,11 @@ function clip(text: string, max = MAX_TEXT): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n…(truncated ${text.length - max} chars)`
 }
 
-async function bridge(action: string, body: Record<string, unknown>): Promise<any> {
+async function bridge(action: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
   if (!env.bridgeUrl) throw new Error('The desktop browser is not available (bridge not configured).')
   const res = await fetch(`${env.bridgeUrl}/browser/${action}`, {
     method: 'POST',
+    signal,
     headers: { Authorization: `Bearer ${env.internalToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
   })
@@ -147,41 +150,43 @@ export async function runTool(name: ToolName, input: any, ctx: ToolContext): Pro
 }
 
 async function executeTool(name: ToolName, input: any, ctx: ToolContext): Promise<unknown> {
+  ctx.abortSignal?.throwIfAborted()
+  const browser = (action: string, body: Record<string, unknown>) => bridge(action, body, ctx.abortSignal)
   switch (name) {
     case 'browser_tabs':
-      return bridge('tabs', {})
+      return browser('tabs', {})
     case 'browser_open':
-      return bridge('open', input)
+      return browser('open', input)
     case 'browser_history':
-      return bridge('history', input)
+      return browser('history', input)
     case 'browser_snapshot':
-      return (await bridge('snapshot', input)).text
+      return (await browser('snapshot', input)).text
     case 'browser_click':
-      return bridge('click', input)
+      return browser('click', input)
     case 'browser_type':
-      return bridge('type', input)
+      return browser('type', input)
     case 'browser_fill_form':
-      return bridge('fill', input)
+      return browser('fill', input)
     case 'browser_select':
-      return bridge('select', input)
+      return browser('select', input)
     case 'browser_press_key':
-      return bridge('press', input)
+      return browser('press', input)
     case 'browser_scroll':
-      return bridge('scroll', input)
+      return browser('scroll', input)
     case 'browser_wait':
-      return bridge('wait', input)
+      return browser('wait', input)
     case 'browser_read_text':
-      return (await bridge('text', input)).text
+      return (await browser('text', input)).text
     case 'browser_evaluate':
-      return bridge('evaluate', input)
+      return browser('evaluate', input)
     case 'browser_screenshot': {
-      const shot = await bridge('screenshot', input)
+      const shot = await browser('screenshot', input)
       return { kind: 'image', mediaType: shot.mediaType ?? 'image/jpeg', data: shot.data, description: `Screenshot of ${shot.url}` } satisfies ImageResult
     }
     case 'web_fetch': {
       const res = await fetch(input.url, {
         headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36' },
-        signal: AbortSignal.timeout(30_000)
+        signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(ctx.abortSignal ? [ctx.abortSignal] : [])])
       })
       const type = res.headers.get('content-type') ?? ''
       const body = await res.text()
@@ -221,7 +226,7 @@ async function executeTool(name: ToolName, input: any, ctx: ToolContext): Promis
       return fileChangeResult(toRel(ctx, full), projectRoot(ctx), text, next, false)
     }
     case 'run_command':
-      return runShell(input.command, resolveInProject(ctx, input.cwd), input.timeoutSecs ?? 120, input.shell)
+      return runShell(input.command, resolveInProject(ctx, input.cwd), input.timeoutSecs ?? 120, input.shell, ctx.abortSignal)
     case 'read_files_by_python': {
       if (!env.workerUrl) throw new Error('The Python worker is not running.')
       if (!ctx.threadId) throw new Error('A chat is required for uploaded file analysis.')
@@ -229,7 +234,7 @@ async function executeTool(name: ToolName, input: any, ctx: ToolContext): Promis
         method: 'POST',
         headers: { Authorization: `Bearer ${env.internalToken}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: ctx.threadId, code: input.code, timeout: input.timeoutSecs ?? 180 }),
-        signal: AbortSignal.timeout(((input.timeoutSecs ?? 180) + 15) * 1000)
+        signal: AbortSignal.any([AbortSignal.timeout(((input.timeoutSecs ?? 180) + 15) * 1000), ...(ctx.abortSignal ? [ctx.abortSignal] : [])])
       })
       if (!res.ok) throw new Error(`Python analysis error ${res.status}: ${(await res.text()).slice(0, 1000)}`)
       return res.json()
@@ -239,22 +244,27 @@ async function executeTool(name: ToolName, input: any, ctx: ToolContext): Promis
       const res = await fetch(`${env.workerUrl}/exec`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${env.internalToken}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: input.code, cwd: ctx.projectPath ?? null, timeout: input.timeoutSecs ?? 120 })
+        body: JSON.stringify({ code: input.code, cwd: ctx.projectPath ?? null, timeout: input.timeoutSecs ?? 120 }),
+        signal: ctx.abortSignal
       })
       if (!res.ok) throw new Error(`Python worker error ${res.status}`)
       return res.json()
     }
     case 'schedule_task': {
+      const actions = input.mode === 'ActionsRunOnly'
+      if (actions) validatePlan(actionPlanSchema.parse(input.plan), name => name === 'http_request' || name === 'call_mcp_tool' || Object.hasOwn(TOOL_DEFS,name))
+      else if (!input.prompt?.trim()) throw new Error('AIAgent schedules require a prompt')
       const job = await backend<{ id: string; next_run_at: string | null }>('/jobs', {
         method: 'POST',
         body: {
           name: input.name,
           idempotency_key: ctx.threadId && ctx.turnId ? JSON.stringify([ctx.threadId, ctx.turnId, input.name, input.schedule]) : undefined,
           schedule: input.schedule,
-          kind: input.execution === 'call' ? 'agent' : 'workflow',
+          kind: actions ? 'actions' : 'workflow',
+          origin_thread_id: ctx.threadId ?? undefined,
           timezone: input.timezone ?? 'local',
           project_id: ctx.projectId ?? null,
-          payload: { prompt: input.prompt, execution: input.execution ?? 'workflow', provider_id: ctx.providerId, model_id: ctx.modelId }
+          payload: actions ? input.plan : { prompt: input.prompt, execution: 'workflow', provider_id: ctx.providerId, model_id: ctx.modelId }
         }
       })
       return { created: true, jobId: job.id, nextRun: job.next_run_at }

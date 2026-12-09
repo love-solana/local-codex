@@ -133,7 +133,7 @@ try {
   for (const mode of ['chat', 'agent']) for (const extension of ['csv', 'xlsx']) {
     await page.getByRole('button', { name: 'New chat', exact: true }).click()
     await page.getByRole('button', { name: mode === 'chat' ? 'Chat' : 'Agent', exact: true }).click()
-    await page.getByRole('button', { name: 'Add attachments and MCPs' }).click()
+    await page.getByRole('button', { name: 'Add files and apps' }).click()
     const chooserEvent = page.waitForEvent('filechooser')
     await page.getByRole('button', { name: 'Upload or add files' }).click()
     const chooser = await chooserEvent

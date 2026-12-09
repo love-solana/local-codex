@@ -1,5 +1,5 @@
 import { createMCPClient, type MCPClient } from '@ai-sdk/mcp'
-import { StdioMCPTransport } from '@ai-sdk/mcp/mcp-stdio'
+import { LocalMcpTransport } from './mcp-stdio'
 import type { ToolSet } from 'ai'
 import { listMcpServers, type McpServerRecord } from './backend'
 
@@ -7,6 +7,7 @@ interface Connection {
   key: string
   server: McpServerRecord
   client: MCPClient
+  local?: LocalMcpTransport
 }
 
 export interface McpToolDef {
@@ -19,6 +20,16 @@ export interface McpToolDef {
 }
 
 const connections = new Map<string, Promise<Connection>>()
+export async function closeMcpConnections():Promise<void>{
+  const pending=[...connections.values()];connections.clear()
+  await Promise.allSettled(pending.map(async p=>(await p).client.close()))
+}
+function pruneConnections(servers:McpServerRecord[]):void{
+  const enabled=new Set(servers.filter(s=>s.enabled).map(s=>s.id))
+  for(const [id,pending] of connections)if(!enabled.has(id)){
+    connections.delete(id);void pending.then(c=>c.client.close()).catch(()=>{})
+  }
+}
 
 function configKey(s: McpServerRecord): string {
   return JSON.stringify([s.transport, s.command, s.args, s.env, s.url, s.headers])
@@ -33,43 +44,71 @@ export function mcpToolName(serverName: string, tool: string): string {
   return `${slug(serverName)}__${tool.replace(/[^a-zA-Z0-9_-]/g, '_')}`.slice(0, 64)
 }
 
-async function open(server: McpServerRecord): Promise<Connection> {
-  let client: MCPClient
-  if (server.transport === 'stdio') {
-    if (!server.command) throw new Error('Missing command')
-    // npx/uvx etc. are .cmd shims on Windows and cannot be spawned without a shell.
-    const wrap = process.platform === 'win32' && !/\.(exe|com)$/i.test(server.command)
-    const environment: Record<string, string> = {}
-    for (const [k, v] of Object.entries({ ...process.env, ...server.env })) if (typeof v === 'string') environment[k] = v
-    client = await createMCPClient({
-      transport: new StdioMCPTransport({
-        command: wrap ? 'cmd.exe' : server.command,
-        args: wrap ? ['/d', '/s', '/c', server.command, ...server.args] : server.args,
-        env: environment,
-        stderr: 'ignore'
-      })
-    })
-  } else {
-    if (!server.url) throw new Error('Missing URL')
-    client = await createMCPClient({
-      transport: { type: server.transport, url: server.url, headers: server.headers }
-    })
-  }
-  return { key: configKey(server), server, client }
+function errorText(error: unknown): string { return error instanceof Error ? error.message : String(error) }
+function invalidate(server: McpServerRecord, conn?: Connection): void {
+  const pending=connections.get(server.id)
+  if(!pending)return
+  void pending.then(c=>{
+    if(conn && c!==conn)return
+    if(connections.get(server.id)===pending)connections.delete(server.id)
+    void c.client.close().catch(()=>{})
+  }).catch(()=>{if(connections.get(server.id)===pending)connections.delete(server.id)})
 }
-
-async function connection(server: McpServerRecord): Promise<Connection> {
-  const existing = connections.get(server.id)
-  if (existing) {
-    const conn = await existing.catch(() => null)
-    if (conn && conn.key === configKey(server)) return conn
-    connections.delete(server.id)
-    conn?.client.close().catch(() => {})
+function diagnostic(error: unknown, local?: LocalMcpTransport): Error {
+  const cause=errorText(error)
+  const message=/ENOENT|not recognized|not found/i.test(cause+' '+local?.exit) ? 'Executable not found. Use its full path, or add it to PATH and restart the app.' : /timed? ?out|timeout/i.test(cause) ? 'MCP startup timed out after 60 seconds. The first launch may still be installing dependencies.' : cause
+  const detail=[local?.exit,local?.stderr.trim()].filter(Boolean).join('\n')
+  return new Error(`${message}${detail ? `\n${detail}` : ''}`)
+}
+async function open(server: McpServerRecord): Promise<Connection> {
+  const local=server.transport==='stdio' ? new LocalMcpTransport(server) : undefined
+  try {
+    if(!local && !server.url)throw new Error('Missing URL')
+    const client=await createMCPClient({
+      transport:local ?? {type:server.transport as 'http'|'sse',url:server.url,headers:server.headers},
+      protocolVersionDiscovery:false,
+      initializationOptions:{timeout:60_000,signal:AbortSignal.timeout(60_000)},
+      maxRetries:0
+    })
+    if(local?.closed){void client.close().catch(()=>{});throw new Error('MCP process closed during initialization')}
+    return {key:configKey(server),server,client,local}
+  } catch(error) {
+    await local?.close().catch(()=>{})
+    throw diagnostic(error,local)
   }
-  const pending = open(server)
-  connections.set(server.id, pending)
-  pending.catch(() => connections.delete(server.id))
+}
+async function connection(server: McpServerRecord): Promise<Connection> {
+  // Keep check-and-insert synchronous; concurrent callers share the same launch.
+  const existing=connections.get(server.id)
+  if(existing){
+    const conn=await existing.catch(()=>null)
+    if(conn && conn.key===configKey(server) && !conn.local?.closed)return conn
+    if(connections.get(server.id)===existing){connections.delete(server.id);void conn?.client.close().catch(()=>{})}
+    else return connection(server)
+  }
+  const pending=open(server)
+  connections.set(server.id,pending)
+  void pending.catch(()=>{if(connections.get(server.id)===pending)connections.delete(server.id)})
   return pending
+}
+/** Discovery is safe to retry once after replacing a dead session. Tool calls are not replayed. */
+async function readConnection<T>(server:McpServerRecord,read:(conn:Connection)=>Promise<T>):Promise<T>{
+  for(let attempt=0;;attempt++){
+    const conn=await connection(server)
+    try{return await read(conn)}catch(error){
+      invalidate(server,conn)
+      if(attempt===0 && /closed|not connected|ECONNRESET|EPIPE|session.*expired/i.test(errorText(error))){await Promise.resolve();continue}
+      throw diagnostic(error,conn.local)
+    }
+  }
+}
+async function callRaw(server:McpServerRecord,tool:string,args:Record<string,unknown>,signal?:AbortSignal){
+  signal?.throwIfAborted()
+  const conn=await connection(server)
+  try{return await conn.client.callTool({name:tool,arguments:args,options:{signal}})}catch(error){
+    invalidate(server,conn)
+    throw new Error(`${diagnostic(error,conn.local).message}\nThe tool call was not replayed automatically; its result may be unknown.`)
+  }
 }
 
 export async function selectedMcpServers(serverIds?: string[]): Promise<McpServerRecord[]> {
@@ -103,8 +142,8 @@ export async function mcpToolSet(serverIds?: string[]): Promise<{ tools: ToolSet
   const tools: ToolSet = {}
   for (const conn of conns) {
     try {
-      const set = await conn.client.tools()
-      for (const [name, t] of Object.entries(set)) tools[mcpToolName(conn.server.name, name)] = t as ToolSet[string]
+      const set = await readConnection(conn.server,c=>c.client.tools())
+      for (const [name, t] of Object.entries(set)) tools[mcpToolName(conn.server.name, name)] = { ...t, execute: (args,options) => callRaw(conn.server,name,args as Record<string,unknown>,options?.abortSignal) } as ToolSet[string]
     } catch (err) {
       errors.push(`${conn.server.name}: ${(err as Error).message}`)
     }
@@ -114,10 +153,11 @@ export async function mcpToolSet(serverIds?: string[]): Promise<{ tools: ToolSet
 
 /** Plain, serializable tool definitions for the durable workflow agent. */
 export async function listMcpToolDefs(serverIds?: string[]): Promise<McpToolDef[]> {
-  const { connections: conns } = await activeConnections(serverIds)
+  const { connections: conns, errors } = await activeConnections(serverIds)
+  if(errors.length)throw new Error(errors.join('\n'))
   const defs: McpToolDef[] = []
   for (const conn of conns) {
-    const listed = await conn.client.listTools().catch(() => null)
+    const listed = await readConnection(conn.server,c=>c.client.listTools({options:{timeout:15_000}}))
     for (const t of listed?.tools ?? []) {
       defs.push({
         name: mcpToolName(conn.server.name, t.name),
@@ -132,12 +172,12 @@ export async function listMcpToolDefs(serverIds?: string[]): Promise<McpToolDef[
   return defs
 }
 
-export async function callMcpTool(serverId: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
+export async function callMcpTool(serverId: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   const servers = await listMcpServers()
   const server = servers.find((s) => s.id === serverId)
   if (!server?.enabled) throw new Error('MCP server is unavailable or disabled')
-  const conn = await connection(server)
-  const result = await conn.client.callTool({ name: tool, arguments: args })
+  const result = await callRaw(server,tool,args,signal)
+  if (!(result as { isError?: boolean }).isError && (result as { structuredContent?: unknown }).structuredContent !== undefined) return (result as { structuredContent: unknown }).structuredContent
   const content = (result as { content?: { type: string; text?: string }[] }).content
   if (Array.isArray(content)) {
     const text = content
@@ -151,12 +191,12 @@ export async function callMcpTool(serverId: string, tool: string, args: Record<s
 
 export async function mcpStatus(): Promise<{ id: string; name: string; ok: boolean; tools: string[]; error?: string }[]> {
   const servers = await listMcpServers()
+  pruneConnections(servers)
   return Promise.all(
     servers.map(async (s) => {
       if (!s.enabled) return { id: s.id, name: s.name, ok: false, tools: [], error: 'Disabled' }
       try {
-        const conn = await connection(s)
-        const listed = await conn.client.listTools()
+        const listed = await readConnection(s,c=>c.client.listTools({options:{timeout:15_000}}))
         return { id: s.id, name: s.name, ok: true, tools: listed.tools.map((t) => t.name) }
       } catch (err) {
         return { id: s.id, name: s.name, ok: false, tools: [], error: (err as Error).message }

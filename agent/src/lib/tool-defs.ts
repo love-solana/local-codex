@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { actionPlanSchema } from './action-plan'
 
 /**
  * Pure tool metadata shared by the in-memory chat agent and the durable workflow
@@ -15,6 +16,15 @@ export interface ToolDef {
 }
 
 const ref = z.string().describe('Element ref from the latest browser_snapshot, e.g. "e12"')
+const reading = {
+  scope: z.enum(['viewport', 'document']).optional().describe('viewport reads only the current view, respecting nested scroll clipping; document reads the currently rendered DOM including offscreen content, not unloaded/virtualized items'),
+  ref: ref.optional().describe('Read only this region/element from a fresh snapshot'),
+  cursor: z.string().max(100).optional().describe('Exact nextCursor or previousCursor from an earlier output; continues that cached capture without scrolling'),
+  position: z.enum(['start', 'end']).optional().describe('Use end to jump directly to the tail of the selected scope, without reading earlier pages'),
+  offset: z.number().int().min(0).optional(),
+  query: z.string().min(1).max(500).optional().describe('Literal phrase to find; narrows output instead of reading the entire page'),
+}
+const validReading = (input: { cursor?: string; ref?: string; scope?: string; position?: string; offset?: number; query?: string; occurrence?: string }) => !input.cursor || [input.ref, input.scope, input.position, input.offset, input.query, input.occurrence].every(value => value === undefined)
 const tabId = z.string().optional().describe('Browser tab id; defaults to the active tab')
 
 export const TOOL_DEFS = {
@@ -36,8 +46,8 @@ export const TOOL_DEFS = {
   },
   browser_snapshot: {
     description:
-      'Read the current page as a list of visible, interactive elements with refs (e1, e2, ...) plus headings and text. Call this before clicking or typing, and again after the page changes.',
-    inputSchema: z.object({ tabId, maxItems: z.number().int().min(20).max(1500).optional() }),
+      'Inspect the current viewport by default, with actionable element and scroll-region refs. Output has explicit ranges and continuation cursors. Use scope=document for offscreen DOM, position=end for its tail, query to narrow, ref for a region, or cursor for another page of the same capture. Scroll only for viewport navigation or unloaded/virtualized content. Refresh before acting after a page change.',
+    inputSchema: z.object({ tabId, ...reading, maxItems: z.number().int().min(20).max(1500).optional() }).refine(validReading, 'Use cursor alone (with tabId/maxItems); other reading options start a new capture.'),
     modes: ['chat', 'agent']
   },
   browser_click: {
@@ -66,8 +76,8 @@ export const TOOL_DEFS = {
     modes: ['chat', 'agent']
   },
   browser_scroll: {
-    description: 'Scroll the page (up/down by screens) or scroll an element ref into view.',
-    inputSchema: z.object({ direction: z.enum(['up', 'down']).optional(), amount: z.number().optional(), ref: ref.optional(), tabId }),
+    description: 'Navigate a real page or nested scroll panel. Use containerRef from a snapshot to scroll inside that panel, position=end/start to jump to its edge, or ref to bring an element into view. Reports actual changed scroll regions; scrollY=0 alone does not mean an inner panel did not move. This does not retrieve omitted/paginated tool output.',
+    inputSchema: z.object({ direction: z.enum(['up', 'down']).optional(), amount: z.number().min(0).max(100).optional(), ref: ref.optional(), containerRef: ref.optional(), position: z.enum(['start', 'end']).optional(), tabId }).refine(input => !input.ref || (!input.containerRef && !input.position), 'ref brings an element into view; use containerRef/position separately to scroll content'),
     modes: ['chat', 'agent']
   },
   browser_wait: {
@@ -76,8 +86,8 @@ export const TOOL_DEFS = {
     modes: ['chat', 'agent']
   },
   browser_read_text: {
-    description: 'Get the readable text content of the current page (for reading articles, results, prices, etc).',
-    inputSchema: z.object({ tabId, maxChars: z.number().int().min(500).max(100000).optional() }),
+    description: 'Read rendered page text with explicit pagination. Use ref for a specific region, scope=viewport for what is on screen, position=end for the tail, query plus occurrence=last/first for a literal phrase, or returned cursor to read the next/previous chunk of the same capture. Defaults to the document DOM. Output includes the capture time, scope, range and optional next/previous cursors.',
+    inputSchema: z.object({ tabId, ...reading, occurrence: z.enum(['first', 'last']).optional(), maxChars: z.number().int().min(500).max(100000).optional() }).refine(validReading, 'Use cursor alone (with tabId/maxChars); other reading options start a new capture.'),
     modes: ['chat', 'agent']
   },
   browser_screenshot: {
@@ -149,8 +159,8 @@ export const TOOL_DEFS = {
   },
   schedule_task: {
     description:
-      'Create a scheduled task. Use cron for recurring tasks or @ followed by an ISO date for one-time tasks. Specify the user timezone as an IANA name. Runs an agent call or durable workflow, e.g. "0 9 * * 1-5" for weekdays at 9:00.',
-    inputSchema: z.object({ name: z.string().min(1), schedule: z.string().min(1), prompt: z.string().min(1), timezone: z.string().optional(), execution: z.enum(['call', 'workflow']).optional() }),
+      'Create a scheduled task in this chat. Use cron or @ISO date and an IANA timezone. AIAgent runs a durable reasoning/tools workflow each time. ActionsRunOnly executes a saved plan with zero model requests: steps {id,tool,args}, including call_mcp_tool {serverId,name,arguments} or http_request {url,method?,headers?,body?}. Bind earlier results with {"$from":{"step":"id","path":"/json/pointer"}}. Plan output {format:text|json|table,source:binding-or-value,title?} is fixed at creation. No repeated side effects or planning on each tick.',
+    inputSchema: z.object({ name: z.string().min(1), schedule: z.string().min(1), prompt: z.string().min(1).optional(), mode: z.enum(['ActionsRunOnly','AIAgent']).optional(), plan: actionPlanSchema.optional(), timezone: z.string().optional(), execution: z.enum(['call', 'workflow']).optional() }),
     risky: true,
     modes: ['chat', 'agent']
   }
@@ -159,6 +169,8 @@ export const TOOL_DEFS = {
 export type ToolName = keyof typeof TOOL_DEFS
 
 export interface ToolContext {
+  /** Live actions-only execution; omitted from durable workflow contexts. */
+  abortSignal?: AbortSignal
   projectId?: string | null
   projectPath?: string | null
   threadId?: string | null

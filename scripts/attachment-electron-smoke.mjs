@@ -20,7 +20,7 @@ try {
   const page = await app.firstWindow()
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
-  const menu = page.getByRole('button', { name: 'Add attachments and MCPs' })
+  const menu = page.getByRole('button', { name: 'Add files and apps' })
   await menu.waitFor({ timeout: 60000 })
   const choose = async (files) => {
     await menu.click()

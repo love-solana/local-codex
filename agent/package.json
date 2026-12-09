@@ -22,7 +22,8 @@
     "hono": "^4.13.18",
     "nitro": "^3.0.261103-rc",
     "workflow": "^5.5.0",
-    "zod": "^4.6.7"
+    "zod": "^4.6.7",
+    "cross-spawn": "^7.0.6"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

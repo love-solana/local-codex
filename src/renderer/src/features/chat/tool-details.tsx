@@ -127,7 +127,7 @@ const browserDetails = (fields: (args: ToolArgs) => [string, unknown][]): Compon
 export const BrowserTabsDetails = browserDetails(() => [])
 export const BrowserOpenDetails = browserDetails((a) => [['Address', a.url], ['New tab', a.newTab]])
 export const BrowserHistoryDetails = browserDetails((a) => [['Navigation', a.action]])
-export const BrowserSnapshotDetails = browserDetails((a) => [['Page', a.tabId || 'Active tab']])
+export const BrowserSnapshotDetails = browserDetails((a) => [['Page', a.tabId || 'Active tab'], ['Scope', a.scope || 'viewport'], ['Region', a.ref], ['Position', a.position], ['Query', a.query], ['Cursor', a.cursor]])
 export const BrowserClickDetails = browserDetails((a) => [['Element', a.ref], ['Double click', a.double]])
 export const BrowserTypeDetails = browserDetails((a) => [['Element', a.ref], ['Text', a.text], ['Submit', a.submit]])
 export function BrowserFormDetails({ args, result }: ToolDetailsProps) {
@@ -135,9 +135,9 @@ export function BrowserFormDetails({ args, result }: ToolDetailsProps) {
 }
 export const BrowserSelectDetails = browserDetails((a) => [['Element', a.ref], ['Selection', a.values]])
 export const BrowserKeyDetails = browserDetails((a) => [['Key', a.key]])
-export const BrowserScrollDetails = browserDetails((a) => [['Direction', a.direction], ['Screens', a.amount], ['Element', a.ref]])
+export const BrowserScrollDetails = browserDetails((a) => [['Direction', a.direction], ['Screens', a.amount], ['Element', a.ref], ['Scroll panel', a.containerRef], ['Position', a.position]])
 export const BrowserWaitDetails = browserDetails((a) => [['Waiting for', a.text], ['Milliseconds', a.ms]])
-export const BrowserReadDetails = browserDetails((a) => [['Page', a.tabId || 'Active tab']])
+export const BrowserReadDetails = browserDetails((a) => [['Page', a.tabId || 'Active tab'], ['Scope', a.scope || 'document'], ['Region', a.ref], ['Position', a.position], ['Query', a.query], ['Occurrence', a.occurrence], ['Cursor', a.cursor]])
 export function BrowserScriptDetails({ args, result }: ToolDetailsProps) { return <div className="space-y-2"><p className="text-xs text-muted-foreground">Page JavaScript</p><Output>{textValue(args.expression)}</Output><ReadableResult value={result} /></div> }
 export function BrowserScreenshotDetails({ result, running }: ToolDetailsProps) {
   const item = objectValue(result)

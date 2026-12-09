@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CalendarClock, Search, Sparkles, ChevronRight, CircleAlert, CircleCheck, Loader2, MessageSquare, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import { CalendarClock, Search, Sparkles, ChevronRight, Loader2, MessageSquare, Pencil, Play, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Field, Input, Segmented } from '@/components/ui/input'
@@ -7,11 +7,15 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { useChatData, useChatPrefs } from '@/features/chat/chat-store'
 import { backendApi } from '@/lib/services'
-import type { Job, JobKind, JobRun } from '@/lib/types'
+import type { Job, JobKind } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { SectionHeader } from './section-header'
+import { ActionEditor, actionPayload, emptyActions, type ActionDraft } from '@/features/schedules/action-editor'
+import { JobRuns } from '@/features/schedules/job-runs'
+export { JobRuns } from '@/features/schedules/job-runs'
 
 const SCHEDULE_PRESETS = [
+  { label: 'Every minute', value: '* * * * *' },
   { label: 'Every 15 min', value: '*/15 * * * *' },
   { label: 'Hourly', value: '0 * * * *' },
   { label: 'Daily 9:00', value: '0 9 * * *' },
@@ -19,9 +23,10 @@ const SCHEDULE_PRESETS = [
   { label: 'Mondays 8:00', value: '0 8 * * 1' }
 ]
 
-const KIND_LABELS: Record<JobKind, string> = { agent: 'Agent call', workflow: 'Agent workflow', python: 'Python script', shell: 'Shell command', http: 'HTTP request' }
+const KIND_LABELS: Record<JobKind, string> = { agent: 'AI agent', workflow: 'AI agent', actions: 'Actions only', python: 'Python script', shell: 'Shell command', http: 'HTTP request' }
 
 interface Draft {
+  actions: ActionDraft
   name: string
   schedule: string
   kind: JobKind
@@ -41,7 +46,7 @@ interface Draft {
   date: string
 }
 
-const EMPTY: Draft = { name: '', schedule: '0 9 * * *', kind: 'workflow', projectId: '', prompt: '', code: '', command: '', method: 'GET', url: '', body: '', enabled: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, model: '', frequency: 'daily', time: '09:00', weekday: '1', date: '' }
+const EMPTY: Draft = { actions: emptyActions, name: '', schedule: '0 9 * * *', kind: 'workflow', projectId: '', prompt: '', code: '', command: '', method: 'GET', url: '', body: '', enabled: true, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, model: '', frequency: 'daily', time: '09:00', weekday: '1', date: '' }
 
 function fmt(ts: string | null): string {
   return ts ? new Date(ts).toLocaleString() : '—'
@@ -72,7 +77,7 @@ function JobForm({ open, job, onOpenChange, onSaved, template }: { open: boolean
   const [draft, setDraft] = useState<Draft>(EMPTY)
   const [error, setError] = useState<string | null>(null)
   const [hour, minute] = draft.time.split(':').map(Number)
-  const schedule = draft.frequency === 'daily' ? `${minute} ${hour} * * *` : draft.frequency === 'weekly' ? `${minute} ${hour} * * ${draft.weekday}` : draft.frequency === 'hourly' ? '0 * * * *' : draft.frequency === 'once' ? (draft.date && !Number.isNaN(Date.parse(draft.date)) ? `@${new Date(draft.date).toISOString()}` : '') : draft.schedule
+  const schedule = draft.frequency === 'minute' ? '* * * * *' : draft.frequency === 'daily' ? `${minute} ${hour} * * *` : draft.frequency === 'weekly' ? `${minute} ${hour} * * ${draft.weekday}` : draft.frequency === 'hourly' ? '0 * * * *' : draft.frequency === 'once' ? (draft.date && !Number.isNaN(Date.parse(draft.date)) ? `@${new Date(draft.date).toISOString()}` : '') : draft.schedule
   const preview = useCronPreview(schedule, draft.timezone)
   const set = (patch: Partial<Draft>): void => setDraft((d) => ({ ...d, ...patch }))
 
@@ -88,7 +93,8 @@ function JobForm({ open, job, onOpenChange, onSaved, template }: { open: boolean
       model: p.provider_id ? JSON.stringify({ providerId: p.provider_id, modelId: p.model_id }) : '',
       name: job.name,
       schedule: job.schedule,
-      kind: job.kind,
+      kind: job.kind === 'agent' ? 'workflow' : job.kind,
+      actions: job.kind === 'actions' ? {steps: (job.payload.steps as {id:string;tool:string;args:unknown}[]).map(s=>({...s,args:JSON.stringify(s.args,null,2)})), format: (job.payload.output as any).format, source:JSON.stringify((job.payload.output as any).source),title:(job.payload.output as any).title ?? ''} : emptyActions,
       projectId: job.project_id ?? '',
       prompt: p.prompt ?? '',
       code: p.code ?? '',
@@ -101,8 +107,11 @@ function JobForm({ open, job, onOpenChange, onSaved, template }: { open: boolean
   }, [open, job, template])
 
   const save = async (): Promise<void> => {
+    setSaving(true)
+    setError(null)
+    try {
     const payload =
-      (draft.kind === 'agent' || draft.kind === 'workflow')
+      draft.kind === 'actions' ? actionPayload(draft.actions) : (draft.kind === 'agent' || draft.kind === 'workflow')
         ? { ...job?.payload, prompt: draft.prompt, execution: draft.kind === 'agent' ? 'call' : 'workflow', provider_id: draft.model ? JSON.parse(draft.model).providerId : undefined, model_id: draft.model ? JSON.parse(draft.model).modelId : undefined }
         : draft.kind === 'python'
           ? { ...job?.payload, code: draft.code }
@@ -110,9 +119,6 @@ function JobForm({ open, job, onOpenChange, onSaved, template }: { open: boolean
             ? { ...job?.payload, command: draft.command }
             : { ...job?.payload, method: draft.method, url: draft.url, body: draft.body || undefined }
     const body = { name: draft.name.trim(), schedule, timezone: draft.timezone, kind: draft.kind, payload, project_id: draft.projectId || null, enabled: draft.enabled }
-    setSaving(true)
-    setError(null)
-    try {
       if (job) await backendApi(`/jobs/${job.id}`, { method: 'PATCH', body })
       else await backendApi('/jobs', { method: 'POST', body })
       onSaved()
@@ -129,7 +135,7 @@ function JobForm({ open, job, onOpenChange, onSaved, template }: { open: boolean
         <Field label="Name">
           <Input value={draft.name} onChange={(e) => set({ name: e.target.value })} placeholder="Morning news digest" />
         </Field>
-        <Field label="Repeat"><select aria-label="Repeat" className="h-9 rounded-md border bg-background px-2 text-sm" value={draft.frequency} onChange={(e) => set({ frequency: e.target.value })}>{[['once', 'Once'], ['hourly', 'Every hour'], ['daily', 'Every day'], ['weekly', 'Every week'], ['custom', 'Custom cron']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+        <Field label="Repeat"><select aria-label="Repeat" className="h-9 rounded-md border bg-background px-2 text-sm" value={draft.frequency} onChange={(e) => set({ frequency: e.target.value })}>{[['once', 'Once'], ['minute', 'Every minute'], ['hourly', 'Every hour'], ['daily', 'Every day'], ['weekly', 'Every week'], ['custom', 'Custom cron']].map(([v,l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
         {['daily', 'weekly'].includes(draft.frequency) && <div className="flex gap-3"><Field label="Time" className="flex-1"><Input aria-label="Time" type="time" value={draft.time} onChange={(e) => set({ time: e.target.value })} /></Field>{draft.frequency === 'weekly' && <Field label="Day"><select aria-label="Day" value={draft.weekday} onChange={(e) => set({ weekday: e.target.value })} className="h-8 rounded border bg-background px-2 text-sm">{['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((d,i) => <option value={i} key={d}>{d}</option>)}</select></Field>}</div>}
         {draft.frequency === 'once' && <Field label="Date and time" hint="Uses your computer’s local timezone for this one-time date."><Input aria-label="Date and time" type="datetime-local" value={draft.date} onChange={(e) => set({ date: e.target.value })} /></Field>}
         <Field label="Timezone" hint="Recurring tasks follow this timezone, including daylight saving changes."><Input aria-label="Timezone" value={draft.timezone} onChange={(e) => set({ timezone: e.target.value })} placeholder="Asia/Tehran" /></Field>
@@ -158,9 +164,12 @@ function JobForm({ open, job, onOpenChange, onSaved, template }: { open: boolean
             ))}
           </div>}
         </Field>
-        <Field label="Type">
-          <Segmented value={draft.kind} onChange={(kind) => set({ kind })} options={(Object.keys(KIND_LABELS) as JobKind[]).map((k) => ({ value: k, label: KIND_LABELS[k] }))} />
+        <Field label="Mode">
+          <Segmented value={['agent','workflow'].includes(draft.kind) ? 'ai' : 'actions'} onChange={mode=>set({kind:mode === 'ai' ? 'workflow' : 'actions'})} options={[{value:'ai',label:'AI agent'},{value:'actions',label:'Actions only'}]}/>
         </Field>
+        <p className="-mt-2 text-xs leading-5 text-muted-foreground">{['agent','workflow'].includes(draft.kind) ? 'Reason, use tools and connected apps, and adapt to new information on every run.' : 'Execute saved steps and present their results. No model calls or replanning.'}</p>
+        {!['agent','workflow'].includes(draft.kind) && <Field label="Action type"><select aria-label="Action type" className="h-9 rounded-md border bg-background px-2 text-sm" value={draft.kind} onChange={e=>set({kind:e.target.value as JobKind})}>{(['actions','python','shell','http'] as JobKind[]).map(k=><option key={k} value={k}>{KIND_LABELS[k]}</option>)}</select></Field>}
+        {draft.kind === 'actions' && <ActionEditor value={draft.actions} onChange={actions=>set({actions})}/>}
         {draft.kind !== 'http' && (
           <Field label="Project" hint={['agent', 'workflow'].includes(draft.kind) ? 'The agent gets file and shell tools for this folder.' : 'Runs in this folder.'}>
             <select value={draft.projectId} onChange={(e) => set({ projectId: e.target.value })} className="h-8 rounded-md border bg-background px-2 text-[13px] outline-none focus:border-ring">
@@ -174,7 +183,7 @@ function JobForm({ open, job, onOpenChange, onSaved, template }: { open: boolean
           </Field>
         )}
         {['agent', 'workflow'].includes(draft.kind) && (
-          <Field label="Prompt" hint="Runs with tools auto-approved. Each run creates a chat you can open.">
+          <Field label="Prompt" hint="Uses the durable agent workflow. Results stay under this schedule in its original chat.">
             <Textarea value={draft.prompt} onChange={(e) => set({ prompt: e.target.value })} rows={4} placeholder="Open news.ycombinator.com, read the top 10 stories and summarize them." />
           </Field>
         )}
@@ -216,71 +225,12 @@ function JobForm({ open, job, onOpenChange, onSaved, template }: { open: boolean
           <Button variant="ghost" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button variant="brand" onClick={() => void save()} disabled={saving || !draft.name.trim() || !preview?.valid || !(['agent', 'workflow'].includes(draft.kind) ? draft.prompt.trim() : draft.kind === 'python' ? draft.code.trim() : draft.kind === 'shell' ? draft.command.trim() : draft.url.trim())}>
+          <Button variant="brand" onClick={() => void save()} disabled={saving || !draft.name.trim() || !preview?.valid || !(draft.kind === 'actions' ? draft.actions.steps.length : ['agent', 'workflow'].includes(draft.kind) ? draft.prompt.trim() : draft.kind === 'python' ? draft.code.trim() : draft.kind === 'shell' ? draft.command.trim() : draft.url.trim())}>
             {saving ? 'Saving…' : 'Save task'}
           </Button>
         </div>
       </DialogContent>
     </Dialog>
-  )
-}
-
-export function JobRuns({ jobId, refreshKey }: { jobId: string; refreshKey: number }) {
-  const [runs, setRuns] = useState<JobRun[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [openRun, setOpenRun] = useState<string | null>(null)
-  const openThread = useChatData((s) => s.openThread)
-
-  useEffect(() => {
-    let alive = true
-    const load = (): void => {
-      backendApi<JobRun[]>(`/jobs/${jobId}/runs?limit=20`).then((r) => { if (alive) { setRuns(r); setError(null) } }).catch((e) => { if (alive) setError((e as Error).message) })
-    }
-    load()
-    const timer = setInterval(load, 3000)
-    return () => {
-      alive = false
-      clearInterval(timer)
-    }
-  }, [jobId, refreshKey])
-
-  if (error) return <p role="alert" className="p-3 text-xs text-destructive">{error}</p>
-  if (!runs) return <Loader2 className="m-3 size-4 animate-spin text-muted-foreground" />
-  if (!runs.length) return <p className="px-4 py-3 text-[11px] text-muted-foreground">No runs yet.</p>
-  return (
-    <div className="divide-y border-t">
-      {runs.map((r) => (
-        <div key={r.id} className="px-4 py-2 text-xs">
-          <button type="button" className="flex w-full items-center gap-2 text-left" onClick={() => setOpenRun(openRun === r.id ? null : r.id)}>
-            {r.status === 'running' ? (
-              <Loader2 className="size-3.5 animate-spin text-amber-400" />
-            ) : r.status === 'succeeded' ? (
-              <CircleCheck className="size-3.5 text-emerald-400" />
-            ) : (
-              <CircleAlert className="size-3.5 text-destructive" />
-            )}
-            <span>{fmt(r.started_at)}</span>
-            <span className="text-muted-foreground">· {r.trigger}</span>
-            {r.error && <span className="truncate text-destructive">· {r.error}</span>}
-            {r.thread_id && (
-              <span
-                role="link" tabIndex={0}
-                onKeyDown={(e) => { if (e.key === 'Enter') openThread(r.thread_id!) }}
-                data-variant="ghost"
-                className="ml-auto flex h-6 items-center gap-1 rounded px-2 hover:bg-accent"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  openThread(r.thread_id!)
-                }}
-              >
-                <MessageSquare /> Open chat
-              </span>
-            )}
-          </button>
-          {openRun === r.id && r.output && <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-background p-2 font-mono text-[11px] whitespace-pre-wrap text-muted-foreground select-text">{r.output}</pre>}
-        </div>
-      ))}
-    </div>
   )
 }
 
@@ -332,7 +282,7 @@ export function AutomationsSection() {
       <div className="flex flex-wrap items-center gap-2"><div className="relative min-w-40 flex-1"><Search className="absolute top-2.5 left-3 size-3.5 text-muted-foreground" /><Input aria-label="Search scheduled tasks" className="pl-9" placeholder="Search tasks…" value={query} onChange={(e) => setQuery(e.target.value)} /></div>{['all', 'active', 'paused', 'failed'].map((f) => <Button key={f} size="sm" variant={filter === f ? 'secondary' : 'ghost'} onClick={() => setFilter(f)} className="capitalize">{f}</Button>)}</div>
       {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">{error}</p>}
       {loading && <Loader2 className="mx-auto size-5 animate-spin" />}
-      {!loading && jobs.length === 0 && <div className="rounded-2xl border border-dashed bg-gradient-to-b from-sky-500/5 to-transparent px-5 py-10 text-center"><div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl border bg-background shadow-sm"><CalendarClock className="size-6 text-sky-400" /></div><h2 className="text-xl font-semibold tracking-tight">A little planning. A lot off your plate.</h2><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">Create a task here, or ask in chat. Your agent will run it on time and keep the results in a conversation.</p><div className="mx-auto mt-7 grid max-w-2xl gap-3 text-left sm:grid-cols-2">{SCHEDULE_IDEAS.map((idea) => <button key={idea.name} className="group rounded-xl border bg-background/60 p-4 transition hover:border-sky-500/50 hover:bg-accent/40" onClick={() => { setTemplate(idea); setEditing(null); setFormOpen(true) }}><span className="text-sm font-medium">{idea.icon} {idea.name}</span><p className="mt-1.5 text-xs leading-5 text-muted-foreground">{idea.prompt}</p></button>)}</div></div>}
+      {!loading && jobs.length === 0 && <div className="rounded-2xl border border-dashed bg-gradient-to-b from-sky-500/5 to-transparent px-5 py-10 text-center"><div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl border bg-background shadow-sm"><CalendarClock className="size-6 text-sky-400" /></div><h2 className="text-xl font-semibold tracking-tight">A little planning. A lot off your plate.</h2><p className="mx-auto mt-2 max-w-md text-sm leading-6 text-muted-foreground">Create a task here, or ask in chat. Results stay together in one chat, with a separate history for each schedule.</p><div className="mx-auto mt-7 grid max-w-2xl gap-3 text-left sm:grid-cols-2">{SCHEDULE_IDEAS.map((idea) => <button key={idea.name} className="group rounded-xl border bg-background/60 p-4 transition hover:border-sky-500/50 hover:bg-accent/40" onClick={() => { setTemplate(idea); setEditing(null); setFormOpen(true) }}><span className="text-sm font-medium">{idea.icon} {idea.name}</span><p className="mt-1.5 text-xs leading-5 text-muted-foreground">{idea.prompt}</p></button>)}</div></div>}
       {!loading && jobs.length > 0 && !jobs.some((j) => matches(j, query, filter)) && <p className="py-10 text-center text-sm text-muted-foreground">No tasks match this view.</p>}
       {jobs.filter((j) => matches(j, query, filter)).map((j) => (
         <div key={j.id} className="overflow-hidden rounded-2xl border bg-background/50 shadow-sm">
@@ -375,6 +325,7 @@ export function AutomationsSection() {
             >
               <Play /> Run now
             </Button>
+            {j.origin_thread_id && <Button size="sm" variant="ghost" onClick={() => { void useChatData.getState().openThread(j.origin_thread_id!); useChatData.getState().setScheduledOpen(false) }}><MessageSquare/>Open chat</Button>}
             <Button
               variant="ghost"
               size="sm"
@@ -395,7 +346,7 @@ export function AutomationsSection() {
               <Trash2 /> Delete
             </Button>
           </div>
-          {expanded === j.id && <JobRuns jobId={j.id} refreshKey={refreshKey} />}
+          {expanded === j.id && <JobRuns jobId={j.id} refreshKey={refreshKey} taskName={j.name} />}
         </div>
       ))}
       <p className="flex items-center gap-2 text-xs leading-5 text-muted-foreground"><Sparkles className="size-3.5 shrink-0" />Tasks run while the app is open. Missed recurring runs catch up once when it starts again.</p>

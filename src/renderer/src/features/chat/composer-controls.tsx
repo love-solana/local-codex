@@ -28,7 +28,7 @@ function useOverlayMenu(): [boolean, (open: boolean) => void] {
 }
 
 const MODES: { id: ChatMode; label: string; icon: ComponentType<{ className?: string }>; hint: string }[] = [
-  { id: 'chat', label: 'Chat', icon: MessageSquare, hint: 'Chat — tool-loop assistant with browser, file editing, shell, Python and MCP tools' },
+  { id: 'chat', label: 'Chat', icon: MessageSquare, hint: 'Chat — tool-loop assistant with browser, file editing, shell, Python and connected apps' },
   { id: 'agent', label: 'Agent', icon: Bot, hint: 'Agent — durable workflow for longer tasks using the same project tools' }
 ]
 
@@ -370,8 +370,8 @@ export function Welcome() {
       </h1>
       <p className="max-w-md text-xs text-muted-foreground">
         {mode === 'agent'
-          ? 'Agent mode runs a durable workflow: it can drive the browser on the right, edit project files, run commands and use your MCP tools.'
-          : 'Ask anything. The assistant can browse, edit project files, run PowerShell or CMD commands, and use Python or your MCP tools.'}
+          ? 'Agent mode runs a durable workflow: it can drive the browser on the right, edit project files, run commands and use your connected apps.'
+          : 'Ask anything. The assistant can browse, edit project files, run PowerShell or CMD commands, and use Python or your connected apps.'}
       </p>
     </div>
   )

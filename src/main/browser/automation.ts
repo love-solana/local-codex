@@ -1,7 +1,8 @@
 import type { WebContents } from 'electron'
 import { createHash } from 'node:crypto'
 import type { BrowserManager } from './browser-manager'
-import { hasTextScript, pageTextScript, prepareScript, scrollIntoViewScript, selectScript, snapshotScript } from './page-scripts'
+import { formatBrowserReading, type BrowserReading } from '@shared/browser-reading'
+import { scrollMetricsScript, scrollContainerScript, hasTextScript, pageTextScript, prepareScript, scrollIntoViewScript, selectScript, snapshotScript } from './page-scripts'
 import { AUTOMATION_WORLD, BrowserVisualization } from './visualization'
 
 const WORLD_ID = AUTOMATION_WORLD
@@ -229,17 +230,8 @@ export class BrowserAutomation {
     const prompt = this.certificatePrompt(id)
     if (prompt) return { text: prompt.text }
     if (this.loadFailure(id)) return { text: this.loadFailureText(id) }
-    const snap = await this.run<{ title: string; url: string; lines: string[]; truncated: boolean; scroll: { y: number; height: number; viewport: number } }>(
-      wc,
-      snapshotScript(body.maxItems ?? 400)
-    )
-    const header = [
-      `Tab ${id}: ${snap.title || '(untitled)'}`,
-      `URL: ${snap.url}`,
-      `Scroll: ${snap.scroll.y}/${Math.max(0, snap.scroll.height - snap.scroll.viewport)}px`
-    ]
-    const footer = snap.truncated ? ['…(truncated; scroll or use browser_read_text for more)'] : []
-    return { text: [...header, '', ...snap.lines, ...footer].join('\n') }
+    const snap = await this.run<BrowserReading>(wc, snapshotScript(body.maxItems ?? 400, body))
+    return { ...snap, text: formatBrowserReading(id, snap, 'snapshot') }
   }
 
   private async mouseClick(wc: WebContents, x: number, y: number, clickCount = 1) {
@@ -332,7 +324,11 @@ export class BrowserAutomation {
   private async scroll(body: Body) {
     const { id, wc } = this.target(body.tabId)
     this.visual.update(wc, { kind: 'scroll' })
-    if (body.ref) {
+    type Region = { key: string; ref: string | null; scrollTop: number; maxScrollTop: number }
+    const before = await this.run<Region[]>(wc, scrollMetricsScript())
+    if (body.containerRef || body.position) {
+      await this.run(wc, scrollContainerScript(body.containerRef, body.direction ?? 'down', Number(body.amount ?? 1), body.position))
+    } else if (body.ref) {
       await this.run(wc, scrollIntoViewScript(String(body.ref)))
       await this.prepare(wc, String(body.ref))
     } else {
@@ -343,8 +339,9 @@ export class BrowserAutomation {
       await this.cdp(wc, 'Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.round(width / 2), y: Math.round(height / 2), deltaX: 0, deltaY })
     }
     await sleep(300)
-    const y = await this.run<number>(wc, 'Math.round(scrollY)')
-    return { tabId: id, scrollY: y }
+    const after = await this.run<Region[]>(wc, scrollMetricsScript())
+    const changed = after.filter((region) => { const old = before.find((old) => old.key === region.key); return old !== undefined && region.scrollTop !== old.scrollTop })
+    return { tabId: id, scrollY: after[0]?.scrollTop ?? 0, moved: changed.length > 0, changedRegions: changed, ...(changed.length ? {} : { hint: 'No scroll position changed. This does not retrieve paginated tool output. Use its nextCursor/previousCursor, or target the intended scroll panel with containerRef from a fresh snapshot.' }) }
   }
 
   private async wait(body: Body) {
@@ -367,9 +364,8 @@ export class BrowserAutomation {
     const prompt = this.certificatePrompt(id)
     if (prompt) return { text: prompt.text }
     if (this.loadFailure(id)) return { text: this.loadFailureText(id) }
-    const page = await this.run<{ title: string; url: string; text: string; length: number }>(wc, pageTextScript(body.maxChars ?? 20_000))
-    const more = page.length > page.text.length ? `\n…(${page.length - page.text.length} more chars)` : ''
-    return { text: `Tab ${id}: ${page.title}\nURL: ${page.url}\n\n${page.text}${more}` }
+    const page = await this.run<BrowserReading>(wc, pageTextScript(body.maxChars ?? 20_000, body))
+    return { ...page, text: formatBrowserReading(id, page, 'text') }
   }
 
   private async screenshot(body: Body) {
