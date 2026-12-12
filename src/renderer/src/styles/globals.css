@@ -22,6 +22,67 @@
   .context-compaction-active > span { animation: none; background: none; color: var(--brand); }
 }
 
+.step-running-card {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--border) 90%, var(--foreground) 10%);
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.step-running-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    110deg,
+    transparent 0%,
+    transparent 38%,
+    color-mix(in srgb, var(--foreground) 4.5%, transparent) 50%,
+    transparent 62%,
+    transparent 100%
+  );
+  background-size: 220% 100%;
+  animation: step-glow-sweep 2.8s ease-in-out infinite;
+}
+.step-running-shimmer {
+  color: transparent;
+  background-image: linear-gradient(
+    105deg,
+    var(--muted-foreground) 0%,
+    var(--foreground) 38%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 65%,
+    var(--foreground) 100%
+  );
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: context-compaction-sweep 2.4s linear infinite;
+}
+@keyframes step-glow-sweep {
+  0% { background-position: 140% 0; }
+  100% { background-position: -100% 0; }
+}
+@keyframes click-wander {
+  0%, 100% { transform: translate(-2px, -1.5px) scale(1); }
+  12% { transform: translate(-2px, -1.5px) scale(0.82); }
+  22% { transform: translate(-2px, -1.5px) scale(1); }
+  38% { transform: translate(2.5px, 1.5px) scale(1); }
+  48% { transform: translate(2.5px, 1.5px) scale(0.82); }
+  58% { transform: translate(2.5px, 1.5px) scale(1); }
+  74% { transform: translate(-1px, 2.5px) scale(1); }
+  84% { transform: translate(-1px, 2.5px) scale(0.82); }
+  92% { transform: translate(-1px, 2.5px) scale(1); }
+}
+.icon-click-wander {
+  animation: click-wander 3.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .step-running-card::before { animation: none; opacity: 0.4; }
+  .step-running-shimmer { animation: none; background: none; color: var(--foreground); }
+  .icon-click-wander { animation: none; }
+}
+
 @custom-variant dark (&:is(.dark *));
 
 :root {

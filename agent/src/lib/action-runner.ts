@@ -11,7 +11,12 @@ function preview(value: unknown): unknown {
 }
 
 /** No model, agent, provider resolution, or automatic step replay on this path. */
-export async function executeActionPlan(raw: unknown, ctx: ToolContext, signal: AbortSignal) {
+export async function executeActionPlan(
+  raw: unknown,
+  ctx: ToolContext,
+  signal: AbortSignal,
+  onProgress?: (details: { mode: 'ActionsRunOnly'; steps: { id: string; tool: string; status: string; output?: unknown; error?: string }[] }) => void
+) {
   ctx = { ...ctx, abortSignal: signal }
   const plan = actionPlanSchema.parse(raw)
   validatePlan(plan, supportedAction)
@@ -20,6 +25,7 @@ export async function executeActionPlan(raw: unknown, ctx: ToolContext, signal: 
   for (const step of plan.steps) {
     const entry: typeof steps[number] = { id: step.id, tool: step.tool, status: 'running' }
     steps.push(entry)
+    onProgress?.({ mode: 'ActionsRunOnly', steps: steps.map(s => ({ ...s })) })
     try {
       signal.throwIfAborted()
       const args = resolveBindings(step.args, results) as Record<string, any>
@@ -41,6 +47,7 @@ export async function executeActionPlan(raw: unknown, ctx: ToolContext, signal: 
       if (result && typeof result === 'object' && ('error' in result && result.error || 'exitCode' in result && result.exitCode !== 0 || 'exit_code' in result && result.exit_code !== 0 || 'timedOut' in result && result.timedOut || 'timed_out' in result && result.timed_out)) throw new Error(JSON.stringify(result))
       results.set(step.id, result)
       entry.status = 'succeeded'; entry.output = preview(result)
+      onProgress?.({ mode: 'ActionsRunOnly', steps: steps.map(s => ({ ...s })) })
       signal.throwIfAborted()
     } catch (error) {
       entry.status = 'failed'; entry.error = (error as Error).message

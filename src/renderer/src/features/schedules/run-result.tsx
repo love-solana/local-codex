@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { CalendarClock, Check, ChevronRight, CircleAlert, Clock3, ListChecks, Loader2 } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -31,12 +31,13 @@ function Step({ name, args = {}, status, children }: { name: string; args?: Reco
   if(typeof args.url==='string') {try{subject=new URL(args.url).hostname}catch{/* Details retain the original address. */}}
   if(['read_file','write_file','edit_file'].includes(name) && typeof args.path==='string')subject=args.path.split(/[\\/]/).at(-1)
   const title=status==='succeeded' ? presentation.complete : status==='running' ? presentation.running : presentation.title
+  const isRunning = status === 'running'
   return <details className="group/step min-w-0">
-    <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg px-2 py-2.5 text-sm transition-colors hover:bg-muted/40 [&::-webkit-details-marker]:hidden">
-      <span className={`grid size-7 shrink-0 place-items-center rounded-full ${status==='failed' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground'}`}><Icon className="size-3.5"/></span>
-      <span className="min-w-0 flex-1"><span className="block">{title}</span>{subject && <span className="block truncate text-xs text-muted-foreground">{subject}</span>}</span>
-      {status==='succeeded' ? <Check className="size-3.5 shrink-0 text-emerald-500"/> : status==='running' ? <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-500"/> : <span className="text-xs text-destructive">Not completed</span>}
-      <ChevronRight className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open/step:rotate-90"/>
+    <summary className={`flex cursor-pointer list-none items-center gap-3 rounded-lg px-2.5 py-2.5 text-sm transition-colors [&::-webkit-details-marker]:hidden ${isRunning ? 'step-running-card my-1' : 'hover:bg-muted/40'}`}>
+      <span className={`relative z-10 grid size-7 shrink-0 place-items-center overflow-hidden rounded-full ${isRunning ? 'bg-foreground/10 text-foreground' : status==='failed' ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground'}`}><Icon className={`size-3.5 ${isRunning && name === 'browser_click' ? 'icon-click-wander' : ''}`}/></span>
+      <span className="relative z-10 min-w-0 flex-1"><span className={`block ${isRunning ? 'font-medium step-running-shimmer' : ''}`}>{title}</span>{subject && <span className="block truncate text-xs text-muted-foreground">{subject}</span>}</span>
+      {status==='succeeded' ? <Check className="size-3.5 shrink-0 text-emerald-500"/> : isRunning ? <Loader2 className="relative z-10 size-3.5 shrink-0 animate-spin text-muted-foreground"/> : <span className="text-xs text-destructive">Not completed</span>}
+      <ChevronRight className="relative z-10 size-3.5 shrink-0 text-muted-foreground transition-transform group-open/step:rotate-90"/>
     </summary>
     <div className="ms-5 mb-2 min-w-0 border-s ps-5"><details className="rounded-lg bg-muted/20 p-3"><summary className="cursor-pointer text-xs text-muted-foreground">Technical details</summary><div className="mt-3 min-w-0">{children}</div></details></div>
   </details>
@@ -53,6 +54,8 @@ export function RunResult({ run }: { run: JobRun }) {
   }) as {type:string;toolName?:string;input?:Record<string,unknown>;output?:unknown;errorText?:string;state?:string}[]
   const steps=run.details?.steps ?? []
   const duration=elapsed(run)
+  const [activityOpen, setActivityOpen] = useState(run.status === 'running')
+  useEffect(() => { if (run.status === 'running') setActivityOpen(true) }, [run.id, run.status])
   return <div className="min-w-0 space-y-5 font-normal">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b pb-4 text-xs text-muted-foreground">
       <RunStatus status={run.status}/><span className="flex items-center gap-1.5"><CalendarClock className="size-3.5"/>{date(run.started_at)}</span>
@@ -67,7 +70,7 @@ export function RunResult({ run }: { run: JobRun }) {
           {run.details?.mode==='AIAgent' ? <ReactMarkdown remarkPlugins={[remarkGfm]} components={{table:({children})=><div className="overflow-x-auto"><table>{children}</table></div>}}>{run.output}</ReactMarkdown> : display?.format==='json' ? <details><summary className="cursor-pointer text-muted-foreground">View saved data</summary><pre className="mt-3 max-h-80 overflow-auto text-xs whitespace-pre-wrap">{run.output}</pre></details> : <p className="whitespace-pre-wrap">{run.output}</p>}
         </div> : <p className="text-sm leading-6 text-muted-foreground">{run.status==='running' ? 'Your task is still running. The result will appear here when it is ready.' : run.error ? 'No final result was produced.' : 'The task finished without a written result.'}</p>}
     </section>
-    {(parts.length>0 || steps.length>0) && <details className="group/activity rounded-xl border px-4 py-1">
+    {(parts.length>0 || steps.length>0) && <details open={activityOpen} onToggle={(e) => setActivityOpen(e.currentTarget.open)} className="group/activity rounded-xl border px-4 py-1">
       <summary className="flex cursor-pointer list-none items-center gap-2 py-3 text-sm [&::-webkit-details-marker]:hidden"><ListChecks className="size-4 text-muted-foreground"/><span>What happened</span><span className="text-xs text-muted-foreground">{parts.length+steps.length} {parts.length+steps.length===1 ? 'step' : 'steps'}</span><ChevronRight className="ms-auto size-4 text-muted-foreground transition-transform group-open/activity:rotate-90"/></summary>
       <div className="space-y-0.5 border-t py-2">
         {steps.map(step=><Step key={step.id} name={step.tool} status={step.status}>{step.error ? <p className="text-xs text-destructive">{step.error}</p> : <GenericToolDetails result={step.output} running={step.status==='running'}/>}</Step>)}

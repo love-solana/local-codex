@@ -86,6 +86,7 @@ pub fn router(state: Shared) -> Router {
         .route("/jobs/{id}/runs", get(list_job_runs))
         .route("/jobs/{id}/history", get(job_history))
         .route("/jobs/{id}/runs/{rid}", get(job_run_detail))
+        .route("/internal/runs/{rid}/details", patch(update_run_details))
         .route("/runs", get(list_runs))
         .route("/cron/preview", post(preview_cron))
         .route_layer(middleware::from_fn_with_state(state.clone(), auth));
@@ -924,11 +925,26 @@ async fn job_history(State(s): State<Shared>, Path(id): Path<String>, Query(q): 
     Ok(Json(json!({"items":items,"nextCursor":cursor,"total":total})))
 }
 
+async fn update_run_details(
+    State(s): State<Shared>,
+    axum::Extension(role): axum::Extension<Role>,
+    Path(rid): Path<String>,
+    Json(body): Json<Value>,
+) -> ApiResult {
+    require_internal(role)?;
+    let db = s.db.lock().unwrap();
+    db.execute(
+        "UPDATE job_runs SET details = ?1 WHERE id = ?2 AND status = 'running'",
+        params![body.to_string(), rid],
+    )?;
+    Ok(Json(json!({ "ok": true })))
+}
+
 async fn job_run_detail(State(s): State<Shared>, Path((id,rid)): Path<(String,String)>) -> ApiResult {
     let db=s.db.lock().unwrap();
     let mut value=db.query_row("SELECT * FROM job_runs WHERE job_id=?1 AND id=?2",params![id,rid],|r| { let mut v=run_row(r)?; v["details"]=json_col(r,"details")?; Ok(v) })?;
-    // Legacy runs saved their activity in generated chats. Read it on demand too.
-    if value["details"].is_null() {
+    // Legacy runs saved their activity in generated chats. Read it on demand too, but never for an in-flight run.
+    if value["details"].is_null() && value["status"] != "running" {
         if let Some(tid)=value["thread_id"].as_str() {
             let parts:Vec<Value>=db.prepare("SELECT content FROM messages WHERE thread_id=?1 ORDER BY created_at")?.query_map([tid],|r| r.get::<_,String>(0))?.filter_map(Result::ok).filter_map(|s| serde_json::from_str::<Value>(&s).ok()).filter(|v| v["role"]=="assistant").flat_map(|v| v["parts"].as_array().cloned().unwrap_or_default()).filter(|p| p["type"]!="tool-schedule_task").collect();
             if !parts.is_empty(){value["details"]=json!({"mode":"AIAgent","parts":parts});}

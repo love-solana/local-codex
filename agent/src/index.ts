@@ -337,9 +337,11 @@ app.post('/api/jobs/run', async (c) => {
   if (!body.originThreadId || !body.runId) return c.json({ error: 'A schedule run needs its owning chat and run id' }, 400)
   const timeoutMs = Number.isFinite(body.timeoutMs) ? Math.max(1000, Math.min(body.timeoutMs!, 30 * 60_000)) : 300_000
   const requestId = `schedule:${body.runId}`
+  const reportRunDetails = (details: unknown) =>
+    backend(`/internal/runs/${body.runId}/details`, { method: 'PATCH', body: details }).catch(() => {})
   if (body.mode === 'actions') {
     const project = body.projectId ? await getProject(body.projectId) : null
-    const result = await executeActionPlan(body.plan, { threadId: body.originThreadId, turnId: body.runId, projectId: project?.id, projectPath: project?.path, requestId }, AbortSignal.timeout(timeoutMs))
+    const result = await executeActionPlan(body.plan, { threadId: body.originThreadId, turnId: body.runId, projectId: project?.id, projectPath: project?.path, requestId }, AbortSignal.timeout(timeoutMs), (details) => { void reportRunDetails(details) })
     return c.json(result, result.ok ? 200 : 500)
   }
   let assistant: UIMessage | undefined
@@ -358,7 +360,21 @@ app.post('/api/jobs/run', async (c) => {
     signal.addEventListener('abort', cancel, { once: true })
     if (signal.aborted) cancel()
     try {
-      for await (const message of readUIMessageStream({ stream: run.readable.pipeThrough(createModelCallToUIChunkTransform()) })) assistant = message
+      let lastToolSig = ''
+      let lastReportAt = 0
+      for await (const message of readUIMessageStream({ stream: run.readable.pipeThrough(createModelCallToUIChunkTransform()) })) {
+        assistant = message
+        const toolSig = message.parts
+          .filter(p => p.type.startsWith('tool-') || p.type === 'dynamic-tool')
+          .map(p => `${p.type}:${'state' in p ? String(p.state ?? '') : ''}`)
+          .join('|')
+        const now = Date.now()
+        if (toolSig && (toolSig !== lastToolSig || now - lastReportAt >= 500)) {
+          lastToolSig = toolSig
+          lastReportAt = now
+          void reportRunDetails({ mode: 'AIAgent', parts: message.parts })
+        }
+      }
       const result = await run.returnValue
       signal.throwIfAborted()
       return c.json({ text: result.text, details: { mode: 'AIAgent', parts: assistant?.parts ?? [], workflowRunId: run.runId } })
