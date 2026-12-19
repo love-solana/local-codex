@@ -1,6 +1,7 @@
 mod api;
 mod db;
 mod scheduler;
+mod cartable;
 
 use rusqlite::Connection;
 use std::path::PathBuf;

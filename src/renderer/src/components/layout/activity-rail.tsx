@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react'
-import { Clock, FolderGit2, History, House, PanelLeft, Plug, Settings } from 'lucide-react'
+import { Inbox, Clock, FolderGit2, History, House, PanelLeft, Plug, Settings } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
 import { useChatData, useChatPrefs } from '@/features/chat/chat-store'
@@ -15,6 +15,7 @@ interface RailItem {
 
 export function ActivityRail() {
   const scheduledOpen = useChatData((s) => s.scheduledOpen)
+  const cartableOpen = useChatData((s) => s.cartableOpen)
   const setScheduledOpen = useChatData((s) => s.setScheduledOpen)
   const sidebarOpen = useChatPrefs((s) => s.sidebarOpen)
   const toggleSidebar = useChatPrefs((s) => s.toggleSidebar)
@@ -23,15 +24,16 @@ export function ActivityRail() {
   const section = useChatData((s) => s.settingsSection)
 
   const items: RailItem[] = [
-    { id: 'home', label: 'Home', icon: House, run: () => { setScheduledOpen(false); toggleSidebar(true) }, active: !settingsOpen && !scheduledOpen },
-    { id: 'history', label: sidebarOpen ? 'Hide chats' : 'Show chats', icon: History, run: () => { setScheduledOpen(false); toggleSidebar() }, active: sidebarOpen && !settingsOpen },
+    { id: 'cartable', label: 'Cartable', icon: Inbox, run: () => useChatData.getState().setCartableOpen(!cartableOpen), active: cartableOpen },
+    { id: 'home', label: 'Home', icon: House, run: () => { setScheduledOpen(false); toggleSidebar(true) }, active: !settingsOpen && !scheduledOpen && !cartableOpen },
+    { id: 'history', label: sidebarOpen ? 'Hide chats' : 'Show chats', icon: History, run: () => { setScheduledOpen(false); toggleSidebar() }, active: sidebarOpen && !settingsOpen && !cartableOpen },
     { id: 'projects', label: 'Projects', icon: FolderGit2, run: () => { setScheduledOpen(false); toggleSidebar(true) } },
     { id: 'automations', label: 'Scheduled', icon: Clock, run: () => setScheduledOpen(!scheduledOpen), active: scheduledOpen },
     { id: 'mcp', label: 'Apps', icon: Plug, run: () => openSettings('mcp'), active: settingsOpen && section === 'mcp' }
   ]
 
   return (
-    <nav className="flex h-full w-12 shrink-0 flex-col items-center border-r bg-background">
+    <nav className="flex h-full w-12 shrink-0 flex-col items-center bg-sidebar-fill text-sidebar-foreground">
       <div className="drag flex h-10 w-full shrink-0 items-center justify-center">
         <Hint label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'} side="right"><Button variant="ghost" size="icon-sm" className="no-drag" aria-label="Toggle chat sidebar" aria-pressed={sidebarOpen} onClick={() => toggleSidebar()}><PanelLeft /></Button></Hint>
       </div>

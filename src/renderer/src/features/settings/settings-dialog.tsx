@@ -13,11 +13,11 @@ import { ProvidersSection } from './providers-section'
 import { ServicesSection } from './services-section'
 
 const SECTIONS: { id: SettingsSection; label: string; icon: ComponentType<{ className?: string }>; needs: ('backend' | 'agent')[] }[] = [
+  { id: 'general', label: 'General', icon: SlidersHorizontal, needs: [] },
   { id: 'providers', label: 'AI providers', icon: Sparkles, needs: ['backend', 'agent'] },
   { id: 'models', label: 'Default model', icon: Bot, needs: ['backend', 'agent'] },
   { id: 'mcp', label: 'Apps', icon: Plug, needs: ['backend', 'agent'] },
   { id: 'automations', label: 'Automations', icon: Clock, needs: ['backend'] },
-  { id: 'general', label: 'General', icon: SlidersHorizontal, needs: ['backend'] },
   { id: 'services', label: 'Services', icon: Server, needs: [] }
 ]
 

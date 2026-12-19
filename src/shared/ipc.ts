@@ -22,6 +22,7 @@ export const IPC = {
   },
   app: {
     contextMenu: 'app:context-menu',
+    setTheme: 'app:set-theme',
     quoteSelection: 'app:quote-selection',
     shortcut: 'app:shortcut',
     pickFolder: 'app:pick-folder',

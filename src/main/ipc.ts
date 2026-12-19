@@ -41,6 +41,14 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
   }
 
   handle(IPC.app.contextMenu, (request) => showAppContextMenu(win, request))
+  handle(IPC.app.setTheme, (theme) => {
+    if (theme !== 'light' && theme !== 'dark') return
+    const dark = theme === 'dark'
+    if (process.platform !== 'darwin') {
+      win.setTitleBarOverlay({ color: dark ? '#1b1b1e' : '#f9fafb', symbolColor: dark ? '#a2a4a6' : '#545557' })
+    }
+    win.setBackgroundColor(dark ? '#151517' : '#f9fafb')
+  })
 
   handle(IPC.browser.create, (input, projectId) => browser.create(isString(input) ? input : undefined, isString(projectId) ? projectId : projectId === null ? null : undefined))
   handle(IPC.browser.close, withId((id) => browser.close(id)))
@@ -120,7 +128,7 @@ export function registerIpc(win: BrowserWindow, browser: BrowserManager, service
 }
 
 export function unregisterIpc(): void {
-  for (const group of [IPC.browser, IPC.services, IPC.terminal, IPC.files, { a: IPC.app.pickFolder, b: IPC.app.openPath, c: IPC.app.saveChatFile, d: IPC.app.contextMenu }]) {
+  for (const group of [IPC.browser, IPC.services, IPC.terminal, IPC.files, { a: IPC.app.pickFolder, b: IPC.app.openPath, c: IPC.app.saveChatFile, d: IPC.app.contextMenu, e: IPC.app.setTheme }]) {
     for (const channel of Object.values(group)) ipcMain.removeHandler(channel)
   }
 }

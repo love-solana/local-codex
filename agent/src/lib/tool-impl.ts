@@ -153,6 +153,12 @@ async function executeTool(name: ToolName, input: any, ctx: ToolContext): Promis
   ctx.abortSignal?.throwIfAborted()
   const browser = (action: string, body: Record<string, unknown>) => bridge(action, body, ctx.abortSignal)
   switch (name) {
+    case 'cartable_list':
+      return backend('/cartable/items?' + new URLSearchParams(input).toString())
+    case 'cartable_get':
+      return backend(`/cartable/items/${encodeURIComponent(input.id)}`)
+    case 'cartable_save':
+      return backend(input.id ? `/cartable/items/${encodeURIComponent(input.id)}` : '/cartable/items', { method: input.id ? 'PATCH' : 'POST', body: { item: input.item, expected_revision: input.expected_revision } })
     case 'browser_tabs':
       return browser('tabs', {})
     case 'browser_open':

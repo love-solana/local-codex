@@ -1,4 +1,4 @@
-import { Folder, GitCompare, Globe, LoaderCircle, Maximize2, Minimize2, MousePointer2, PanelRightClose, Plus, SquareTerminal, X } from 'lucide-react'
+import { Folder, GitCompare, Globe, Inbox, LoaderCircle, Maximize2, Minimize2, MousePointer2, PanelRightClose, Plus, SquareTerminal, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Hint } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
@@ -9,6 +9,7 @@ const TOOL_META = {
   launcher: { title: 'New tab', icon: Plus },
   files: { title: 'Files', icon: Folder },
   terminal: { title: 'Terminal', icon: SquareTerminal },
+  cartable: { title: 'Cartable', icon: Inbox },
   changes: { title: 'Changes', icon: GitCompare }
 } as const
 
@@ -52,7 +53,7 @@ export function TabStrip() {
   const toggleFullView = useWorkspace((s) => s.toggleFullView)
 
   return (
-    <div data-slot="workspace-tabs-header" className="flex h-10 shrink-0 items-center gap-1 border-b bg-background pl-2">
+    <div data-slot="workspace-tabs-header" className="flex h-10 shrink-0 items-center gap-1 bg-panel text-foreground pl-2">
       <div className="no-drag flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
         {tabs.map((tab) => {
           const active = tab.id === activeId

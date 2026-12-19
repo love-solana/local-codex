@@ -574,3 +574,12 @@ test('completed browser reads report facts without instructing repeated verifica
   const partial = formatBrowserReading('tab', { ...page, total: 2, hasMore: true, nextCursor: 'capture:1' }, 'snapshot')
   assert.match(partial, /Next page: browser_snapshot/)
 })
+
+test('Cartable tools are available in ordinary chat and scheduled agent mode without a project', () => {
+  for (const mode of ['chat', 'agent']) {
+    const names = toolNamesFor(mode, false)
+    for (const name of ['cartable_list', 'cartable_get', 'cartable_save']) assert.ok(names.includes(name), `${mode}: ${name}`)
+  }
+  assert.equal(TOOL_DEFS.cartable_save.inputSchema.safeParse({ item: { title: 'Follow up', kind: 'task', domainState: 'not_started' } }).success, true)
+  assert.equal(TOOL_DEFS.cartable_save.inputSchema.safeParse({ id: 'item', expected_revision: 2, item: { domainState: 'delivered' } }).success, true)
+})

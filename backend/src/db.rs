@@ -68,6 +68,24 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cartable_items (
+  id TEXT PRIMARY KEY,
+  source_key TEXT UNIQUE,
+  revision INTEGER NOT NULL DEFAULT 1,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cartable_events (
+  id TEXT PRIMARY KEY,
+  item_id TEXT NOT NULL REFERENCES cartable_items(id) ON DELETE CASCADE,
+  actor TEXT NOT NULL,
+  action TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS cartable_events_item ON cartable_events(item_id, created_at);
+
 CREATE TABLE IF NOT EXISTS jobs (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

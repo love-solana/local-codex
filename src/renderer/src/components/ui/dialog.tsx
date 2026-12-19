@@ -14,7 +14,7 @@ function NativeOverlayGuard() {
   return null
 }
 
-function DialogContent({ children, className }: { children: ReactNode; className?: string }) {
+function DialogContent({ children, className, closeLabel = 'Close' }: { children: ReactNode; className?: string; closeLabel?: string }) {
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/60 transition-opacity duration-150 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
@@ -28,7 +28,7 @@ function DialogContent({ children, className }: { children: ReactNode; className
         <NativeOverlayGuard />
         {children}
         <DialogPrimitive.Close
-          render={<Button variant="ghost" size="icon-sm" className="absolute top-3 right-3" aria-label="Close" />}
+          render={<Button variant="ghost" size="icon-sm" className="absolute top-3 right-3" aria-label={closeLabel} />}
         >
           <X />
         </DialogPrimitive.Close>

@@ -1,4 +1,4 @@
-import type { BrowserWindow, Input, WebContents } from 'electron'
+import { app, type BrowserWindow, type Input, type WebContents } from 'electron'
 import { IPC, type Shortcut } from '@shared/ipc'
 
 function match(input: Input): Shortcut | null {
@@ -20,10 +20,15 @@ export function attachShortcuts(source: WebContents, win: BrowserWindow): void {
   source.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return
 
-    if ((input.control || input.meta) && input.shift && input.key.toLowerCase() === 'i') {
+    if ((input.control || input.meta) && input.shift && ['i', 'l'].includes(input.key.toLowerCase())) {
       event.preventDefault()
-      win.webContents.toggleDevTools()
+      if (!app.isPackaged) win.webContents.toggleDevTools()
       return
+    }
+
+    if (input.key.toLowerCase() === 'f12') {
+      event.preventDefault()
+      if (app.isPackaged) return
     }
 
     const shortcut = match(input)

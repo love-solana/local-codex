@@ -5,6 +5,7 @@ import type { ModelGroup, Project } from '@/lib/types'
 import { reasoningConfig, selectedEffort } from '@shared/reasoning'
 
 export type ChatMode = 'chat' | 'agent'
+export type ThemePreference = 'light' | 'dark' | 'system'
 export type SettingsSection = 'providers' | 'models' | 'mcp' | 'automations' | 'services' | 'general'
 
 export interface ModelChoice {
@@ -13,10 +14,12 @@ export interface ModelChoice {
 }
 
 interface ChatPrefs {
+  theme: ThemePreference
   mode: ChatMode
   model: ModelChoice | null
   reasoningEfforts: Record<string, string>
   setReasoningEffort(value?: string): void
+  setTheme(theme: ThemePreference): void
   autoApprove: boolean
   projectId: string | null
   sidebarOpen: boolean
@@ -31,6 +34,7 @@ export const useChatPrefs = create<ChatPrefs>()(
   persist(
     (set) => ({
       mode: 'chat',
+      theme: 'dark',
       reasoningEfforts: {},
       setReasoningEffort: (value) => set((s) => {
         if (!s.model) return {}
@@ -40,6 +44,7 @@ export const useChatPrefs = create<ChatPrefs>()(
         else delete reasoningEfforts[key]
         return { reasoningEfforts }
       }),
+      setTheme: (theme) => set({ theme }),
       model: null,
       autoApprove: false,
       projectId: null,
@@ -62,6 +67,8 @@ interface ChatData {
   modelsLoading: boolean
   modelsLoadFailed: boolean
   scheduledOpen: boolean
+  cartableOpen: boolean
+  setCartableOpen(open: boolean): void
   setScheduledOpen(open: boolean): void
   settingsOpen: boolean
   settingsSection: SettingsSection
@@ -87,11 +94,13 @@ export const useChatData = create<ChatData>((set, get) => ({
   modelsLoading: false,
   modelsLoadFailed: false,
   scheduledOpen: false,
-  setScheduledOpen: (scheduledOpen) => set({ scheduledOpen }),
+  cartableOpen: false,
+  setCartableOpen: (cartableOpen) => set({ cartableOpen, scheduledOpen: false }),
+  setScheduledOpen: (scheduledOpen) => set({ scheduledOpen, cartableOpen: false }),
   settingsOpen: false,
   settingsSection: 'providers',
   pendingThreadId: null,
-  openThread: (id) => set({ pendingThreadId: id, settingsOpen: false, scheduledOpen: false }),
+  openThread: (id) => set({ pendingThreadId: id, settingsOpen: false, scheduledOpen: false, cartableOpen: false }),
   clearPendingThread: () => set({ pendingThreadId: null }),
 
   async loadProjects() {

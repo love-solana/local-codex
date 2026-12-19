@@ -17,6 +17,9 @@ export interface DesktopApi {
     read(root: string, relative: string): Promise<string>
   }
   platform: string
+  window: {
+    setTheme(theme: 'light' | 'dark'): Promise<void>
+  }
   browser: {
     proceedCertificate(id: string, fingerprint: string): Promise<void>
     create(input?: string, projectId?: string | null): Promise<string>

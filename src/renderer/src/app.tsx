@@ -4,6 +4,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { SettingsDialog } from '@/features/settings/settings-dialog'
 import { activeBrowserTab, useWorkspace } from '@/features/workspace/store'
 import { startServicesSync } from '@/lib/services'
+import { useChatPrefs } from '@/features/chat/chat-store'
 
 let booted = false
 
@@ -17,7 +18,7 @@ function useDesktopBindings(): void {
     const offState = browser.onState((state) => store().applyBrowserState(state))
     browser.getState().then((state) => {
       store().applyBrowserState(state)
-      if (!booted && state.tabs.length === 0) store().newTab()
+      if (!booted && state.tabs.length === 0) store().newTab(undefined, false)
       booted = true
     })
 
@@ -51,6 +52,20 @@ function useDesktopBindings(): void {
 
 export function App() {
   useDesktopBindings()
+  const theme = useChatPrefs((state) => state.theme)
+
+  useEffect(() => {
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const apply = () => {
+      const dark = theme === 'dark' || (theme === 'system' && media.matches)
+      document.documentElement.classList.toggle('dark', dark)
+      void window.desktop.window.setTheme(dark ? 'dark' : 'light')
+    }
+    apply()
+    if (theme !== 'system') return
+    media.addEventListener('change', apply)
+    return () => media.removeEventListener('change', apply)
+  }, [theme])
 
   return (
     <TooltipProvider delay={400}>

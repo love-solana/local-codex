@@ -24,6 +24,7 @@ pub enum Role {
     Internal,
 }
 
+#[derive(Debug)]
 pub struct ApiError(StatusCode, String);
 
 impl ApiError {
@@ -67,6 +68,7 @@ where
 
 pub fn router(state: Shared) -> Router {
     let protected = Router::new()
+        .merge(crate::cartable::routes())
         .route("/projects", get(list_projects).post(create_project))
         .route("/projects/{id}", get(get_project).patch(update_project).delete(delete_project))
         .route("/threads", get(list_threads).post(create_thread))
@@ -92,6 +94,7 @@ pub fn router(state: Shared) -> Router {
         .route_layer(middleware::from_fn_with_state(state.clone(), auth));
 
     Router::new()
+        .route("/demo/cartable", get(crate::cartable::demo))
         .route("/health", get(|| async { Json(json!({ "ok": true, "service": "ebb-backend" })) }))
         .merge(protected)
         .layer(CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any))

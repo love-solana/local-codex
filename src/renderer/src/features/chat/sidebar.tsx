@@ -258,7 +258,7 @@ export function ChatSidebar() {
   const [showArchived, setShowArchived] = useState(false)
 
   return (
-    <aside className="flex h-full w-60 shrink-0 flex-col border-r bg-background">
+    <aside className="flex h-full w-60 shrink-0 flex-col bg-sidebar-fill text-sidebar-foreground">
       <div className="flex flex-col gap-0.5 p-2">
         <button
           type="button"

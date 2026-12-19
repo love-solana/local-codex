@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { BrowserState, BrowserTabState } from '@shared/ipc'
 import { useChatData, useChatPrefs } from '@/features/chat/chat-store'
 
-export type ToolKind = 'files' | 'terminal' | 'changes'
+export type ToolKind = 'files' | 'terminal' | 'changes' | 'cartable'
 export type WorkspaceTabKind = 'launcher' | 'browser' | ToolKind
 
 export interface WorkspaceTab {
@@ -38,7 +38,7 @@ interface WorkspaceStore {
   addressFocusToken: number
 
   applyBrowserState(state: BrowserState): void
-  newTab(input?: string): Promise<void>
+  newTab(input?: string, revealWorkspace?: boolean): Promise<void>
   openBrowser(input?: string, replaceId?: string): Promise<void>
   recentUrls: { url: string; title: string }[]
   openTool(kind: ToolKind, replaceId?: string): void
@@ -52,6 +52,9 @@ interface WorkspaceStore {
 const api = () => window.desktop.browser
 let toolCounter = 0
 const scopeKey = (id: string | null) => id ?? '__no_project__'
+const workspaceVisibleKey = 'workspace:visible'
+const savedWorkspaceVisible = (): boolean => localStorage.getItem(workspaceVisibleKey) !== 'false'
+const saveWorkspaceVisible = (visible: boolean): void => localStorage.setItem(workspaceVisibleKey, String(visible))
 const recentsKey = (id: string | null) => `browser:recents:${scopeKey(id)}`
 let creatingBrowsers = 0
 const savedRecents = (projectId: string | null): { url: string; title: string }[] => {
@@ -61,7 +64,7 @@ const savedRecents = (projectId: string | null): { url: string; title: string }[
 function sessionState(state: WorkspaceSession): WorkspaceSession {
   return { tabs: state.tabs, activeId: state.activeId, visible: state.visible, fullView: state.fullView, recentUrls: state.recentUrls }
 }
-const emptySession = (projectId: string | null): WorkspaceSession => ({ tabs: [], activeId: null, visible: true, fullView: false, recentUrls: savedRecents(projectId) })
+const emptySession = (projectId: string | null): WorkspaceSession => ({ tabs: [], activeId: null, visible: savedWorkspaceVisible(), fullView: false, recentUrls: savedRecents(projectId) })
 
 export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   projectId: useChatPrefs.getState().projectId,
@@ -72,18 +75,23 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
     const parked = { ...prev.parked, [scopeKey(prev.projectId)]: sessionState(prev) }
     const next = parked[scopeKey(projectId)] ?? emptySession(projectId)
     delete parked[scopeKey(projectId)]
+    saveWorkspaceVisible(next.visible)
     set({ ...next, parked, projectId, snapshot: null, freezing: false })
     const tab = next.tabs.find((tab) => tab.id === next.activeId)
     // Detach the old project's native browser view before React paints the new pane.
     void window.desktop?.browser.activate(tab?.kind === 'browser' ? tab.id : null, projectId)
   },
-  visible: true,
+  visible: savedWorkspaceVisible(),
   toggleVisible: (visible) => set((state) => {
     const next = visible ?? !state.visible
+    saveWorkspaceVisible(next)
     return { visible: next, fullView: next ? state.fullView : false }
   }),
   fullView: false,
-  toggleFullView: () => set((state) => ({ visible: true, fullView: !state.fullView })),
+  toggleFullView: () => set((state) => {
+    saveWorkspaceVisible(true)
+    return { visible: true, fullView: !state.fullView }
+  }),
   tabs: [],
   activeId: null,
   browser: { tabs: [], activeId: null },
@@ -125,18 +133,21 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
       const owner = key === '__no_project__' ? null : key
       return [key, update(session, owner, adopted.filter((tab) => tab.projectId === owner))]
     }))
+    if (agentTab) saveWorkspaceVisible(true)
     set({ ...update(prev, prev.projectId, adopted.filter((tab) => tab.projectId === prev.projectId)), ...(agentTab ? { visible: true } : {}), parked, browser: state })
   },
 
-  async newTab(input) {
+  async newTab(input, revealWorkspace = true) {
     if (input) return get().openBrowser(input)
     const id = `launcher-${++toolCounter}`
-    set((state) => ({ visible: true, tabs: [...state.tabs, { id, kind: 'launcher', projectId: state.projectId }], activeId: id }))
+    if (revealWorkspace) saveWorkspaceVisible(true)
+    set((state) => ({ ...(revealWorkspace ? { visible: true } : {}), tabs: [...state.tabs, { id, kind: 'launcher', projectId: state.projectId }], activeId: id }))
     await api().activate(null, get().projectId)
   },
 
   async openBrowser(input, replaceId) {
     const projectId = get().projectId
+    saveWorkspaceVisible(true)
     set({ visible: true })
     creatingBrowsers++
     let id: string
@@ -160,6 +171,7 @@ export const useWorkspace = create<WorkspaceStore>((set, get) => ({
   },
 
   openTool(kind, replaceId) {
+    saveWorkspaceVisible(true)
     set({ visible: true })
     const project = useChatData.getState().projects.find((item) => item.id === useChatPrefs.getState().projectId)
     const existing = !replaceId && get().tabs.find((t) => t.kind === kind && (kind !== 'terminal' || t.projectPath === project?.path))

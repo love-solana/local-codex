@@ -92,7 +92,7 @@ export function AssistantWorkingIndicator() {
   if (state && (['complete', 'failed', 'cancelled'].includes(state.phase) || state.phase === 'retrying' && Boolean(state.failure))) return null
   if (hasReasoning || compacting) return null
   if (state?.phase === 'compacting') return null
-  return <span data-slot="provider-waiting" role="status" className="py-1.5 font-sans text-[13px] font-normal leading-6 tracking-normal text-muted-foreground">{state?.phase === 'connecting' ? 'Connecting…' : 'Waiting for response…'}</span>
+  return <span data-slot="provider-waiting" role="status" className="status-shimmer py-1.5 font-sans text-[13px] font-normal leading-6 tracking-normal">{state?.phase === 'connecting' ? 'Connecting…' : 'Waiting for response…'}</span>
 }
 
 export function ConversationError() {

@@ -32,6 +32,9 @@ const api = {
     read: (root: string, relative: string): Promise<string> => ipcRenderer.invoke(IPC.files.read, root, relative)
   },
   platform: process.platform,
+  window: {
+    setTheme: (theme: 'light' | 'dark'): Promise<void> => ipcRenderer.invoke(IPC.app.setTheme, theme)
+  },
   browser: {
     proceedCertificate: (id: string, fingerprint: string): Promise<void> => ipcRenderer.invoke(IPC.browser.proceedCertificate, id, fingerprint),
     create: (input?: string, projectId?: string | null): Promise<string> => ipcRenderer.invoke(IPC.browser.create, input, projectId),

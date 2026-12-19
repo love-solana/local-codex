@@ -25,12 +25,12 @@ function ChatHeader() {
   const aui = useAui()
   const title = useAuiState((s) => s.threads.threadItems.find((t) => t.id === s.threads.mainThreadId)?.title)
   return (
-    <header className="flex h-10 shrink-0 items-center gap-1 border-b px-2" onContextMenu={(event) => showContextMenu(event, [
+    <header className="flex h-10 shrink-0 items-center gap-1 bg-panel text-foreground px-2" onContextMenu={(event) => showContextMenu(event, [
       { id: 'new-chat', label: 'New chat', run: () => aui.threads().switchToNewThread() },
       { id: 'copy-chat-title', label: 'Copy chat title', enabled: Boolean(title), run: () => copyText(title || '') },
       { id: 'toggle-workspace', label: workspaceVisible ? 'Hide workspace' : 'Show workspace', separator: true, run: () => toggleWorkspace(!workspaceVisible) },
     ])}>
-      <span className="truncate px-1 text-[13px] font-medium">{title || 'Chat'}</span>
+      {title && <span className="truncate px-1 text-[13px] font-medium">{title}</span>}
       <ChatDirectionButton className="ml-auto" />
       <Hint label="New chat" shortcut="Ctrl N" side="bottom">
         <Button variant="ghost" size="icon-sm" className="no-drag" onClick={() => aui.threads().switchToNewThread()} aria-label="New chat">
@@ -91,7 +91,7 @@ function ChatBody() {
         if (window.matchMedia('(max-width: 900px)').matches) useChatPrefs.getState().toggleSidebar(false)
         if (useWorkspace.getState().fullView) useWorkspace.getState().toggleFullView()
       }}><ChatSidebar /></div>, sidebarHost)}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-tl-[28px] bg-panel">
         <ChatHeader />
         <div className="min-h-0 flex-1">
           <Thread components={THREAD_COMPONENTS} />
@@ -106,7 +106,7 @@ function ServicesGate() {
   const services = useServiceList()
   const failed = services.some((s) => s.state === 'error')
   return (
-    <div className="grid min-h-0 flex-1 place-items-center px-6">
+    <div className="grid min-h-0 flex-1 place-items-center bg-panel px-6">
       <div className="flex w-full max-w-sm flex-col gap-3">
         <div className="flex items-center gap-2 text-sm font-medium">
           {failed ? <TriangleAlert className="size-4 text-destructive" /> : <Loader2 className="size-4 animate-spin text-muted-foreground" />}
@@ -160,19 +160,14 @@ export function ChatPanel() {
   const ready = Boolean(state && backendUp && agentUp)
 
   return (
-    <section className="flex h-full min-w-0 flex-col bg-panel">
+    <section className="flex h-full min-w-0 flex-col bg-sidebar-fill">
       <ProjectChangesSync enabled={ready} />
       {ready && state ? (
         <ChatRuntimeProvider key={`${state.agentUrl}|${state.uiToken}`} agentUrl={state.agentUrl} token={state.uiToken}>
           <ChatBody />
         </ChatRuntimeProvider>
       ) : (
-        <>
-          <header className="drag flex h-10 shrink-0 items-center border-b px-4">
-            <span className="text-[13px] font-medium">Chat</span>
-          </header>
-          <ServicesGate />
-        </>
+        <ServicesGate />
       )}
     </section>
   )

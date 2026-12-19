@@ -13,3 +13,4 @@ data/
 worker/runtime/
 worker/build/
 worker/*.spec
+.swc/

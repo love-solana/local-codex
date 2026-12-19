@@ -1,3 +1,4 @@
+import { CartablePanel } from '@/features/cartable/cartable-panel'
 import { BrowserPanel } from '@/features/browser/browser-panel'
 import { useWorkspace } from './store'
 import { TabStrip } from './tab-strip'
@@ -23,6 +24,7 @@ export function WorkspacePanel() {
       { id: 'open-browser', label: 'Open browser', run: () => state.openBrowser() },
       { id: 'open-files', label: 'Open files', run: () => state.openTool('files') },
       { id: 'open-terminal', label: 'Open terminal', run: () => state.openTool('terminal') },
+      { id: 'open-cartable', label: 'Open Cartable', run: () => state.openTool('cartable') },
       { id: 'open-changes', label: 'Open changes', run: () => state.openTool('changes') },
       { id: 'full-view', label: state.fullView ? 'Exit full view' : 'Enter full view', separator: true, run: () => state.toggleFullView() },
       { id: 'hide-workspace', label: 'Hide workspace', run: () => state.toggleVisible(false) },
@@ -40,6 +42,7 @@ export function WorkspacePanel() {
               : tab.kind === 'terminal' ? <TerminalPanel tab={tab} active={selected} />
                 : tab.kind === 'files' ? <FilesPanel />
                   : tab.kind === 'changes' ? <ChangesPanel active={selected} />
+                    : tab.kind === 'cartable' ? (selected && <CartablePanel quick />)
                     : browser ? <BrowserPanel tab={browser} active={selected} /> : null}
           </div>
         </WorkspaceProject.Provider>
